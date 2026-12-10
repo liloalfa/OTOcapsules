@@ -128,10 +128,75 @@ interface ReelFrameChromeProps {
   children: React.ReactNode;
 }
 
+export const StudioCursor: React.FC<{
+  x: number;
+  y: number;
+  pressed?: boolean;
+  rippleP?: number; // 0..1
+  opacity?: number;
+}> = ({ x, y, pressed = false, rippleP = 0, opacity = 1 }) => {
+  if (opacity <= 0.01) return null;
+  const s = pressed ? 0.84 : 1;
+  return (
+    <g opacity={opacity} transform={`translate(${x}, ${y})`}>
+      {rippleP > 0 && rippleP < 1 && (
+        <circle
+          cx="0"
+          cy="0"
+          r={10 + rippleP * 44}
+          fill="none"
+          stroke="#16A34A"
+          strokeWidth={Math.max(1, 4 * (1 - rippleP))}
+          opacity={1 - rippleP}
+        />
+      )}
+      <g transform={`scale(${s})`}>
+        <path
+          d="M 0 0 L 0 38 L 10 29 L 17 44 L 24 41 L 17 26 L 30 25 Z"
+          fill="#0A1F44"
+          stroke="#FFFFFF"
+          strokeWidth="3"
+          strokeLinejoin="round"
+        />
+      </g>
+    </g>
+  );
+};
+
+export const SpecularSweep: React.FC<{
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rx?: number;
+  progress: number; // 0..1
+  color?: string;
+}> = ({ id, x, y, width, height, rx = 16, progress, color = '#FFFFFF' }) => {
+  if (progress <= 0 || progress >= 1) return null;
+  const sweepX = x - width * 0.45 + progress * (width * 1.9);
+  return (
+    <g pointerEvents="none">
+      <defs>
+        <clipPath id={id}>
+          <rect x={x} y={y} width={width} height={height} rx={rx} />
+        </clipPath>
+      </defs>
+      <g clipPath={`url(#${id})`}>
+        <polygon
+          points={`${sweepX},${y} ${sweepX + 110},${y} ${sweepX - 30},${y + height} ${sweepX - 140},${y + height}`}
+          fill={color}
+          opacity="0.28"
+        />
+      </g>
+    </g>
+  );
+};
+
 /**
  * Shared 9:16 (1080x1920) clinical light-mode frame matching oto.consultoria-sso.cl:
  * - Canvas #F9FAFB, white top header with official Navy #0A1F44 CONSULTORIA SSO logo + green circular OTO mark
- * - Clean engineering grid backdrop
+ * - Parallax engineering grid backdrop (0.3x camera drift)
  * - Real-time voice-coupled cue strip at y:198..242 when voiceover choreography is active
  * - Navy #0A1F44 footer band with CTA + oto.consultoria-sso.cl
  */
@@ -155,20 +220,30 @@ export const ReelFrameChrome: React.FC<ReelFrameChromeProps> = ({
     ? Math.min(1, cueProgress * 5, (1 - cueProgress) * 5 + 0.35)
     : 0.72;
   const barExtra = hasVoiceSync ? voiceEnergy * 6 : 0;
+  const gridDrift = (timeSec * 6) % 48;
 
   return (
     <g>
       <defs>
-        <pattern id={patternId} width="48" height="48" patternUnits="userSpaceOnUse">
+        <pattern
+          id={patternId}
+          width="48"
+          height="48"
+          patternUnits="userSpaceOnUse"
+          patternTransform={`translate(0, ${gridDrift.toFixed(2)})`}
+        >
           <path d="M 48 0 L 0 0 0 48" fill="none" stroke="#E5E7EB" strokeWidth="1" strokeOpacity="0.65" />
         </pattern>
       </defs>
 
       {/* Canvas Background */}
       <rect width="1080" height="1920" fill="#F9FAFB" />
-      <rect y="188" width="1080" height="1480" fill={`url(#${patternId})`} opacity="0.65" />
+      <rect y="188" width="1080" height="1480" fill={`url(#${patternId})`} opacity="0.68" />
 
-      {/* Top Sticky Brand Header */}
+      {/* Main 9:16 Content Stage (y: 188 .. 1668) */}
+      {children}
+
+      {/* Top Sticky Brand Header (renders above stage so macro push-ins clip cleanly under header) */}
       <rect x="0" y="0" width="1080" height="188" fill="#FFFFFF" />
       <line x1="0" y1="188" x2="1080" y2="188" stroke="#E5E7EB" strokeWidth="2" />
       <rect x="0" y="0" width="1080" height="8" fill={accentHex} />
@@ -222,10 +297,7 @@ export const ReelFrameChrome: React.FC<ReelFrameChromeProps> = ({
         {categoryLabel}
       </text>
 
-      {/* Main 9:16 Content Stage (y: 188 .. 1668) */}
-      {children}
-
-      {/* Real-time Voice Coupling Strip (sits cleanly in y:198..242 above scene eyebrow at y:278) */}
+      {/* Real-time Voice Coupling Strip (sits cleanly in y:198..242 above scene eyebrow) */}
       {hasVoiceSync && (
         <g opacity={cueIn}>
           <rect

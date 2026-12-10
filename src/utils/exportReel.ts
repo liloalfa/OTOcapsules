@@ -48,7 +48,7 @@ export async function downloadPngCover(svgEl: SVGSVGElement, filename: string): 
 
 export async function exportWebmVideo(
   reel: ReelMeta,
-  renderAtTime: (timeSec: number) => Promise<void>,
+  renderAtTime: (timeSec: number) => void | Promise<void>,
   getSvgEl: () => SVGSVGElement | null,
   onProgress: (pct: number) => void,
   signal?: AbortSignal,
@@ -64,30 +64,45 @@ export async function exportWebmVideo(
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas 2D no disponible');
 
-  const videoStream = canvas.captureStream(30);
   let audioCtx: AudioContext | null = null;
   let audioSource: AudioBufferSourceNode | null = null;
-  let combinedStream: MediaStream = videoStream;
-
+  let audioDest: MediaStreamAudioDestinationNode | null = null;
   let exportDurationSec = reel.durationSec;
 
   if (voiceoverBlob) {
     audioCtx = new AudioContext();
+    if (audioCtx.state === 'suspended') {
+      await audioCtx.resume();
+    }
     const arrayBuf = await voiceoverBlob.arrayBuffer();
     const audioBuf = await audioCtx.decodeAudioData(arrayBuf);
-    // Shrink or expand video length to match the exact voiceover duration + brief closing pause
-    exportDurationSec = Math.max(4, Number((audioBuf.duration + VOICEOVER_END_PADDING_SEC).toFixed(1)));
+    exportDurationSec = Math.max(
+      4,
+      Number((audioBuf.duration + VOICEOVER_END_PADDING_SEC).toFixed(2))
+    );
 
-    const dest = audioCtx.createMediaStreamDestination();
+    audioDest = audioCtx.createMediaStreamDestination();
     audioSource = audioCtx.createBufferSource();
     audioSource.buffer = audioBuf;
-    audioSource.connect(dest);
-
-    combinedStream = new MediaStream([
-      ...videoStream.getVideoTracks(),
-      ...dest.stream.getAudioTracks(),
-    ]);
+    audioSource.connect(audioDest);
   }
+
+  // Paint initial frame at t = 0 before starting MediaRecorder
+  await renderAtTime(0);
+  const initialSvg = getSvgEl();
+  if (initialSvg) {
+    const firstImg = await svgToImage(initialSvg);
+    ctx.fillStyle = '#F9FAFB';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(firstImg, 0, 0, canvas.width, canvas.height);
+  }
+
+  const fps = 30;
+  const frameIntervalMs = 1000 / fps;
+  const videoStream = canvas.captureStream(fps);
+  const combinedStream: MediaStream = audioDest
+    ? new MediaStream([...videoStream.getVideoTracks(), ...audioDest.stream.getAudioTracks()])
+    : videoStream;
 
   const mimeCandidates = voiceoverBlob
     ? ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
@@ -113,52 +128,73 @@ export async function exportWebmVideo(
     recorder.onerror = () => reject(new Error('Error durante la codificación de video'));
   });
 
-  const fps = 30;
-  const totalFrames = Math.ceil(exportDurationSec * fps);
-
-  recorder.start();
-  if (audioSource && audioCtx) {
-    if (audioCtx.state === 'suspended') {
-      await audioCtx.resume();
-    }
-    audioSource.start(audioCtx.currentTime + 0.05);
-  }
-
+  let videoBlob: Blob;
   try {
-    for (let frame = 0; frame <= totalFrames; frame++) {
-      if (signal?.aborted) {
-        recorder.stop();
-        throw new Error('Exportación cancelada');
-      }
-
-      const t = Math.min(exportDurationSec, frame / fps);
-      await renderAtTime(t);
-      const svgEl = getSvgEl();
-      if (!svgEl) break;
-
-      const img = await svgToImage(svgEl);
-      ctx.fillStyle = '#F9FAFB';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-
-      onProgress(Math.round((frame / totalFrames) * 100));
-      await new Promise((r) => setTimeout(r, 1000 / fps));
+    recorder.start();
+    const startPerf = performance.now();
+    if (audioSource && audioCtx) {
+      audioSource.start(audioCtx.currentTime);
     }
-  } finally {
-    if (recorder.state !== 'inactive') {
-      recorder.stop();
-    }
+
     try {
-      audioSource?.stop();
-    } catch {
-      // ignore if already finished
+      let nextFramePerf = startPerf;
+
+      while (true) {
+        if (signal?.aborted) {
+          throw new Error('Exportación cancelada');
+        }
+
+        const now = performance.now();
+        const elapsedSec = (now - startPerf) / 1000;
+        const t = Math.min(exportDurationSec, elapsedSec);
+
+        await renderAtTime(t);
+        const svgEl = getSvgEl();
+        if (!svgEl) break;
+
+        const img = await svgToImage(svgEl);
+        ctx.fillStyle = '#F9FAFB';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+        onProgress(Math.min(100, Math.round((t / exportDurationSec) * 100)));
+
+        if (elapsedSec >= exportDurationSec) {
+          break;
+        }
+
+        nextFramePerf += frameIntervalMs;
+        const remainingMs = Math.min(
+          nextFramePerf - performance.now(),
+          Math.max(0, exportDurationSec * 1000 - (performance.now() - startPerf))
+        );
+        if (remainingMs > 2) {
+          await new Promise((r) => setTimeout(r, remainingMs));
+        } else {
+          nextFramePerf = performance.now();
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+    } finally {
+      if (recorder.state !== 'inactive') {
+        recorder.stop();
+      }
+      try {
+        audioSource?.stop();
+      } catch {
+        // ignore if already finished
+      }
+    }
+
+    videoBlob = await stopped;
+  } finally {
+    for (const track of combinedStream.getTracks()) {
+      track.stop();
     }
     if (audioCtx) {
       await audioCtx.close().catch(() => undefined);
     }
   }
-
-  const videoBlob = await stopped;
 
   const dlUrl = URL.createObjectURL(videoBlob);
   const a = document.createElement('a');

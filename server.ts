@@ -172,89 +172,249 @@ function sanitizeChoreography(
   };
 }
 
+function parseGeminiErrorDetails(err: unknown): { code?: number; status?: string; message: string } {
+  if (!err || typeof err !== 'object') {
+    return { message: String(err ?? 'Error desconocido') };
+  }
+  const e = err as { status?: number; code?: number; message?: string };
+  let code = typeof e.status === 'number' ? e.status : typeof e.code === 'number' ? e.code : undefined;
+  let status: string | undefined;
+  let message = typeof e.message === 'string' ? e.message : 'Error inesperado';
+
+  const trimmed = message.trim();
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as {
+        error?: { code?: number; status?: string; message?: string };
+        code?: number;
+        status?: string;
+        message?: string;
+      };
+      const inner = parsed.error ?? parsed;
+      if (typeof inner.code === 'number') code = inner.code;
+      if (typeof inner.status === 'string') status = inner.status;
+      if (typeof inner.message === 'string') message = inner.message;
+    } catch {
+      // keep raw message
+    }
+  }
+  return { code, status, message };
+}
+
+function isTransientGeminiError(err: unknown): boolean {
+  const { code, status, message } = parseGeminiErrorDetails(err);
+  if (code === 503 || code === 429 || code === 500 || code === 502 || code === 504) return true;
+  if (status === 'UNAVAILABLE' || status === 'RESOURCE_EXHAUSTED' || status === 'INTERNAL') return true;
+  const lower = message.toLowerCase();
+  return (
+    lower.includes('high demand') ||
+    lower.includes('unavailable') ||
+    lower.includes('temporarily') ||
+    lower.includes('overloaded') ||
+    lower.includes('503')
+  );
+}
+
+function formatGeminiErrorResponse(err: unknown, fallbackMessage: string): { httpStatus: number; error: string } {
+  const { code, status, message } = parseGeminiErrorDetails(err);
+  const lower = message.toLowerCase();
+
+  if (code === 503 || status === 'UNAVAILABLE' || lower.includes('high demand')) {
+    return {
+      httpStatus: 503,
+      error:
+        'El modelo de IA está con alta demanda temporal (503). Se reintentó automáticamente, pero sigue saturado; por favor intenta nuevamente en unos segundos.',
+    };
+  }
+  if (code === 429 || status === 'RESOURCE_EXHAUSTED') {
+    return {
+      httpStatus: 429,
+      error:
+        'Se alcanzó temporalmente el límite de solicitudes (429). Espera unos segundos antes de volver a intentar.',
+    };
+  }
+  if (
+    code === 403 ||
+    status === 'PERMISSION_DENIED' ||
+    status === 'API_KEY_INVALID' ||
+    lower.includes('api key')
+  ) {
+    return {
+      httpStatus: code === 403 ? 403 : 400,
+      error: 'Error de autenticación con GEMINI_API_KEY. Revisa tu clave en Settings > Secrets.',
+    };
+  }
+  return {
+    httpStatus: code && code >= 400 && code < 600 ? code : 500,
+    error: message || fallbackMessage,
+  };
+}
+
+async function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function callWithRetryAndFallback<T>(
+  models: string[],
+  label: string,
+  fn: (model: string) => Promise<T>
+): Promise<T> {
+  let lastErr: unknown;
+  for (let m = 0; m < models.length; m++) {
+    const model = models[m];
+    const delays = [800, 1800];
+    for (let attempt = 0; attempt <= delays.length; attempt++) {
+      try {
+        return await fn(model);
+      } catch (err) {
+        lastErr = err;
+        const transient = isTransientGeminiError(err);
+        console.warn(
+          `[${label}] model=${model} attempt=${attempt + 1} failed (transient=${transient}):`,
+          parseGeminiErrorDetails(err).message
+        );
+        if (!transient) {
+          throw err;
+        }
+        if (attempt < delays.length) {
+          await sleep(delays[attempt]);
+        }
+      }
+    }
+  }
+  throw lastErr;
+}
+
 async function generateAudioChoreography(params: {
   base64Audio: string;
+  mimeType: 'audio/wav' | 'audio/mp3';
   durationSec: number;
   voiceEnvelope: number[];
   script: string;
   reelTitle: string;
   storyboardBeats: StoryboardBeatInput[];
-}): Promise<VoiceChoreographyOutput> {
+  isUploadedAudio?: boolean;
+}): Promise<VoiceChoreographyOutput & { detectedTranscript?: string }> {
   const beatsDesc = params.storyboardBeats
     .map((b, idx) => `Beat ${idx + 1} (${b.label}): ${b.hint}`)
     .join('\n');
 
-  const prompt = `Analiza este audio real en español (duración total exacta: ${params.durationSec} segundos) junto al guion usado como bias para acoplar en tiempo real una animación vertical de prevención de riesgos laborales (Consultoría SSO Chile).
+  const biasInstruction = params.isUploadedAudio
+    ? `El usuario subió su propia grabación de locución (${params.mimeType}). Usa el guion de referencia solo como contexto opcional, pero PRIORIZA SIEMPRE lo que realmente dice el locutor en el audio para fijar los tiempos exactos de beatTimingsSec y las frases de cues.`
+    : `Guion usado como bias para esta locución: "${params.script}".`;
+
+  const prompt = `Analiza este audio real en español (duración total exacta: ${params.durationSec} segundos) para acoplar en tiempo real una animación vertical de prevención de riesgos laborales (Consultoría SSO Chile).
 
 Cápsula: "${params.reelTitle}"
-Guion (bias): "${params.script}"
+Guion de referencia: "${params.script}"
+${biasInstruction}
 
 Hitos visuales de la animación (deben ocurrir en orden cronológico):
 ${beatsDesc}
 
 Instrucciones estrictas:
-1. Escucha el audio y devuelve exactamente 4 timestamps reales en segundos ("beatTimingsSec") donde la voz entra o enfatiza cada uno de los 4 hitos visuales en orden creciente entre 0.1 y ${(params.durationSec - 0.15).toFixed(2)} segundos.
-2. Genera entre 3 y 5 momentos de acoplamiento en vivo ("cues") que acompañen las frases clave del locutor en tiempo real:
+1. Escucha el audio completo y devuelve exactamente 4 timestamps reales en segundos ("beatTimingsSec") donde la voz entra o enfatiza cada uno de los 4 hitos visuales en orden creciente entre 0.1 y ${(params.durationSec - 0.15).toFixed(2)} segundos.
+2. Genera entre 3 y 5 momentos de acoplamiento en vivo ("cues") que acompañen las frases clave que realmente suenan en el audio en tiempo real:
    - "startSec" y "endSec": ventana exacta en segundos mientras el locutor pronuncia esa frase.
-   - "spokenPhrase": fragmento breve del guion que suena en ese momento.
-   - "visualBadge": rótulo visual corto de 2 a 5 palabras en español para mostrar acoplado al relato (ej. "100 dB(A) sin fono", "q = 3 dB en Chile", "99% uso ≠ protección", "¡No te lo saques más!").
+   - "spokenPhrase": fragmento breve literal que suena en el audio en ese momento.
+   - "visualBadge": rótulo visual corto de 2 a 5 palabras en español para mostrar acoplado al relato.
    - "accentHex": elige uno de "#DC2626" (alerta/peligro), "#D97706" (precaución/químico), "#0A1F44" (técnico/norma) o "#16A34A" (protección/solución).
    - "emphasis": "alert", "pop" o "pulse".
-3. "biasSummary": 1 frase breve explicando cómo quedó acoplada la animación al ritmo del guion.`;
+3. "detectedTranscript": transcripción fiel de lo hablado en el audio.
+4. "biasSummary": 1 frase breve explicando cómo quedó acoplada la animación al ritmo de la locución.`;
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: {
-      parts: [
-        {
-          inlineData: {
-            mimeType: 'audio/wav',
-            data: params.base64Audio,
-          },
-        },
-        { text: prompt },
-      ],
-    },
-    config: {
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          beatTimingsSec: {
-            type: Type.ARRAY,
-            items: { type: Type.NUMBER },
-            description: '4 increasing timestamps in seconds aligning each storyboard beat to the spoken audio.',
-          },
-          cues: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                startSec: { type: Type.NUMBER },
-                endSec: { type: Type.NUMBER },
-                spokenPhrase: { type: Type.STRING },
-                visualBadge: { type: Type.STRING },
-                accentHex: { type: Type.STRING },
-                emphasis: { type: Type.STRING },
+  const response = await callWithRetryAndFallback(
+    ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
+    'Choreography',
+    (model) =>
+      ai.models.generateContent({
+        model,
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                mimeType: params.mimeType,
+                data: params.base64Audio,
               },
-              required: ['startSec', 'endSec', 'spokenPhrase', 'visualBadge', 'accentHex', 'emphasis'],
             },
-          },
-          biasSummary: { type: Type.STRING },
+            { text: prompt },
+          ],
         },
-        required: ['beatTimingsSec', 'cues', 'biasSummary'],
-      },
-    },
-  });
+        config: {
+          ...(model === 'gemini-4-hydrogen'
+            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+            : {}),
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              beatTimingsSec: {
+                type: Type.ARRAY,
+                items: { type: Type.NUMBER },
+                description:
+                  '4 increasing timestamps in seconds aligning each storyboard beat to the spoken audio.',
+              },
+              cues: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    startSec: { type: Type.NUMBER },
+                    endSec: { type: Type.NUMBER },
+                    spokenPhrase: { type: Type.STRING },
+                    visualBadge: { type: Type.STRING },
+                    accentHex: { type: Type.STRING },
+                    emphasis: { type: Type.STRING },
+                  },
+                  required: [
+                    'startSec',
+                    'endSec',
+                    'spokenPhrase',
+                    'visualBadge',
+                    'accentHex',
+                    'emphasis',
+                  ],
+                },
+              },
+              detectedTranscript: { type: Type.STRING },
+              biasSummary: { type: Type.STRING },
+            },
+            required: ['beatTimingsSec', 'cues', 'biasSummary'],
+          },
+        },
+      })
+  );
 
   const parsed = JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
-  return sanitizeChoreography(parsed, params.durationSec, params.voiceEnvelope);
+  const base = sanitizeChoreography(parsed, params.durationSec, params.voiceEnvelope);
+  return {
+    ...base,
+    detectedTranscript:
+      typeof parsed.detectedTranscript === 'string' ? parsed.detectedTranscript.trim() : undefined,
+  };
+}
+
+function normalizeStoryboardBeats(rawBeats: unknown): StoryboardBeatInput[] {
+  const arr = Array.isArray(rawBeats) ? rawBeats : [];
+  if (arr.length === 4) {
+    return arr.map((b: Record<string, unknown>, idx: number) => ({
+      id: String(b?.id ?? `b${idx + 1}`),
+      sceneSec: Number(b?.sceneSec ?? idx * 3 + 0.5),
+      label: String(b?.label ?? `Hito ${idx + 1}`),
+      hint: String(b?.hint ?? `Hito visual ${idx + 1}`),
+    }));
+  }
+  return [
+    { id: 'b1', sceneSec: 0.5, label: 'Apertura', hint: 'Inicio del mensaje principal' },
+    { id: 'b2', sceneSec: 3.0, label: 'Desarrollo', hint: 'Concepto técnico central' },
+    { id: 'b3', sceneSec: 6.0, label: 'Evidencia', hint: 'Dato comparativo o gráfico' },
+    { id: 'b4', sceneSec: 8.5, label: 'Cierre', hint: 'Remate final y llamado a la acción' },
+  ];
 }
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '15mb' }));
 
   app.post('/api/tts', async (req, res) => {
     try {
@@ -274,21 +434,7 @@ async function startServer() {
         typeof req.body?.reelTitle === 'string' && req.body.reelTitle.trim()
           ? req.body.reelTitle.trim()
           : 'Cápsula SSO';
-      const rawBeats = Array.isArray(req.body?.storyboardBeats) ? req.body.storyboardBeats : [];
-      const storyboardBeats: StoryboardBeatInput[] =
-        rawBeats.length === 4
-          ? rawBeats.map((b: Record<string, unknown>, idx: number) => ({
-              id: String(b?.id ?? `b${idx + 1}`),
-              sceneSec: Number(b?.sceneSec ?? idx * 3 + 0.5),
-              label: String(b?.label ?? `Hito ${idx + 1}`),
-              hint: String(b?.hint ?? `Hito visual ${idx + 1}`),
-            }))
-          : [
-              { id: 'b1', sceneSec: 0.5, label: 'Apertura', hint: 'Inicio del mensaje principal' },
-              { id: 'b2', sceneSec: 3.0, label: 'Desarrollo', hint: 'Concepto técnico central' },
-              { id: 'b3', sceneSec: 6.0, label: 'Evidencia', hint: 'Dato comparativo o gráfico' },
-              { id: 'b4', sceneSec: 8.5, label: 'Cierre', hint: 'Remate final y llamado a la acción' },
-            ];
+      const storyboardBeats = normalizeStoryboardBeats(req.body?.storyboardBeats);
 
       if (!rawText) {
         return res.status(400).json({ error: 'El guion de locución no puede estar vacío.' });
@@ -305,30 +451,35 @@ async function startServer() {
         return res.json({ ...cached, cached: true });
       }
 
-      const response = await ttsAi.models.generateContent({
-        model: 'gemini-3.8-flash-lite-tts',
-        contents: [
-          {
-            role: 'user',
-            parts: [
+      const response = await callWithRetryAndFallback(
+        ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'],
+        'TTS',
+        (model) =>
+          ttsAi.models.generateContent({
+            model,
+            contents: [
               {
-                text: rawText,
-                speechMetadata: {
-                  style: rawStyle,
-                },
+                role: 'user',
+                parts: [
+                  {
+                    text: rawText,
+                    speechMetadata: {
+                      style: rawStyle,
+                    },
+                  },
+                ],
               },
             ],
-          },
-        ],
-        config: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName },
+            config: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName },
+                },
+              },
             },
-          },
-        },
-      });
+          })
+      );
 
       const base64Audio =
         response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
@@ -344,6 +495,7 @@ async function startServer() {
 
       const choreography = await generateAudioChoreography({
         base64Audio,
+        mimeType: 'audio/wav',
         durationSec,
         voiceEnvelope,
         script: rawText,
@@ -366,10 +518,90 @@ async function startServer() {
 
       return res.json({ ...payload, cached: false });
     } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : 'Error inesperado al generar la locución.';
       console.error('[TTS Error]', err);
-      return res.status(500).json({ error: message });
+      const { httpStatus, error } = formatGeminiErrorResponse(
+        err,
+        'Error inesperado al generar la locución.'
+      );
+      return res.status(httpStatus).json({ error });
+    }
+  });
+
+  app.post('/api/choreography', async (req, res) => {
+    try {
+      if (!process.env.GEMINI_API_KEY) {
+        return res.status(500).json({
+          error: 'GEMINI_API_KEY no está configurada en el servidor (Settings > Secrets).',
+        });
+      }
+
+      const base64Audio = typeof req.body?.audioBase64 === 'string' ? req.body.audioBase64.trim() : '';
+      const rawMime = typeof req.body?.mimeType === 'string' ? req.body.mimeType.toLowerCase() : '';
+      const mimeType: 'audio/wav' | 'audio/mp3' | null =
+        rawMime === 'audio/mp3' || rawMime === 'audio/mpeg'
+          ? 'audio/mp3'
+          : rawMime === 'audio/wav' || rawMime === 'audio/x-wav' || rawMime === 'audio/wave'
+          ? 'audio/wav'
+          : null;
+
+      if (!base64Audio || !mimeType) {
+        return res.status(400).json({
+          error: 'Debes subir un archivo de audio válido en formato MP3 o WAV.',
+        });
+      }
+
+      const clientDuration =
+        typeof req.body?.durationSec === 'number' && Number.isFinite(req.body.durationSec)
+          ? Math.max(1, Math.min(180, req.body.durationSec))
+          : null;
+
+      let durationSec = clientDuration ?? 14;
+      let voiceEnvelope: number[] = Array.isArray(req.body?.voiceEnvelope)
+        ? req.body.voiceEnvelope
+            .slice(0, 64)
+            .map((n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0))
+        : [];
+
+      if (mimeType === 'audio/wav' && (!clientDuration || voiceEnvelope.length === 0)) {
+        const wavMetrics = extractWavMetrics(Buffer.from(base64Audio, 'base64'));
+        if (!clientDuration) durationSec = wavMetrics.durationSec;
+        if (voiceEnvelope.length === 0) voiceEnvelope = wavMetrics.voiceEnvelope;
+      }
+
+      if (voiceEnvelope.length === 0) {
+        voiceEnvelope = new Array(48).fill(0.45);
+      }
+
+      const script = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+      const reelTitle =
+        typeof req.body?.reelTitle === 'string' && req.body.reelTitle.trim()
+          ? req.body.reelTitle.trim()
+          : 'Cápsula SSO';
+      const storyboardBeats = normalizeStoryboardBeats(req.body?.storyboardBeats);
+
+      const { detectedTranscript, ...choreography } = await generateAudioChoreography({
+        base64Audio,
+        mimeType,
+        durationSec,
+        voiceEnvelope,
+        script,
+        reelTitle,
+        storyboardBeats,
+        isUploadedAudio: true,
+      });
+
+      return res.json({
+        durationSec,
+        choreography,
+        detectedTranscript,
+      });
+    } catch (err: unknown) {
+      console.error('[Choreography Upload Error]', err);
+      const { httpStatus, error } = formatGeminiErrorResponse(
+        err,
+        'Error al analizar la locución cargada.'
+      );
+      return res.status(httpStatus).json({ error });
     }
   });
 

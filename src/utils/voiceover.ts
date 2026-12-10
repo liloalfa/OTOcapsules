@@ -65,6 +65,10 @@ export interface GeneratedVoiceover {
   stylePrompt: string;
   durationSec: number;
   choreography: VoiceChoreography;
+  source?: 'tts' | 'upload';
+  fileName?: string;
+  mimeType?: string;
+  detectedTranscript?: string;
 }
 
 export const VOICEOVER_END_PADDING_SEC = 0.6;
@@ -192,6 +196,149 @@ async function measureAudioDurationSec(blob: Blob): Promise<number> {
   return parseWavDurationFromBytes(arrayBuf) ?? 14;
 }
 
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('No se pudo leer el archivo de audio.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function extractBrowserAudioMetrics(
+  blob: Blob,
+  mimeType: 'audio/mp3' | 'audio/wav'
+): Promise<{ durationSec: number; voiceEnvelope: number[] }> {
+  const arrayBuf = await blob.arrayBuffer();
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+
+  if (AudioCtx) {
+    const ctx = new AudioCtx();
+    try {
+      const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+      const durationSec = Math.max(1, Number(decoded.duration.toFixed(2)));
+      const channel = decoded.getChannelData(0);
+      const bucketCount = 48;
+      const samplesPerBucket = Math.max(1, Math.floor(channel.length / bucketCount));
+      const rawRms: number[] = [];
+
+      for (let b = 0; b < bucketCount; b++) {
+        const start = b * samplesPerBucket;
+        const end =
+          b === bucketCount - 1 ? channel.length : Math.min(channel.length, start + samplesPerBucket);
+        let sumSq = 0;
+        let count = 0;
+        for (let i = start; i < end; i++) {
+          const v = channel[i];
+          sumSq += v * v;
+          count++;
+        }
+        rawRms.push(count > 0 ? Math.sqrt(sumSq / count) : 0);
+      }
+
+      const maxRms = Math.max(0.05, ...rawRms);
+      const voiceEnvelope = rawRms.map((v) => Number(Math.min(1, v / maxRms).toFixed(3)));
+      return { durationSec, voiceEnvelope };
+    } finally {
+      await ctx.close().catch(() => undefined);
+    }
+  }
+
+  const fallbackDur = mimeType === 'audio/wav' ? parseWavDurationFromBytes(arrayBuf) : null;
+  return {
+    durationSec: fallbackDur ? Number(fallbackDur.toFixed(2)) : 14,
+    voiceEnvelope: new Array(48).fill(0.45),
+  };
+}
+
+export function detectSupportedAudioMime(file: File): 'audio/mp3' | 'audio/wav' | null {
+  const name = file.name.toLowerCase();
+  const type = file.type.toLowerCase();
+  if (name.endsWith('.mp3') || type === 'audio/mpeg' || type === 'audio/mp3') {
+    return 'audio/mp3';
+  }
+  if (
+    name.endsWith('.wav') ||
+    type === 'audio/wav' ||
+    type === 'audio/x-wav' ||
+    type === 'audio/wave'
+  ) {
+    return 'audio/wav';
+  }
+  return null;
+}
+
+export async function uploadVoiceoverFile(params: {
+  file: File;
+  scriptHint?: string;
+  reelTitle: string;
+  storyboardBeats: StoryboardBeat[];
+  fallbackVoice?: VoiceName;
+  fallbackStyle?: string;
+}): Promise<GeneratedVoiceover> {
+  const mimeType = detectSupportedAudioMime(params.file);
+  if (!mimeType) {
+    throw new Error('Formato no soportado. Carga un archivo .mp3 o .wav.');
+  }
+  if (params.file.size > 10 * 1024 * 1024) {
+    throw new Error('El archivo de audio supera el límite de 10 MB.');
+  }
+
+  const [{ durationSec, voiceEnvelope }, audioBase64] = await Promise.all([
+    extractBrowserAudioMetrics(params.file, mimeType),
+    blobToBase64(params.file),
+  ]);
+
+  const res = await fetch('/api/choreography', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      audioBase64,
+      mimeType,
+      durationSec,
+      voiceEnvelope,
+      text: params.scriptHint ?? '',
+      reelTitle: params.reelTitle,
+      storyboardBeats: params.storyboardBeats,
+    }),
+  });
+
+  const payload = (await res.json().catch(() => ({}))) as {
+    durationSec?: number;
+    choreography?: VoiceChoreography;
+    detectedTranscript?: string;
+    error?: string;
+  };
+
+  if (!res.ok || !payload.choreography) {
+    throw new Error(payload.error || `Error ${res.status} al analizar el audio cargado.`);
+  }
+
+  const url = URL.createObjectURL(params.file);
+  const voice = params.fallbackVoice ?? DEFAULT_VOICE_NAME;
+  const stylePrompt = params.fallbackStyle ?? getDefaultStyleForVoice(voice);
+
+  return {
+    url,
+    blob: params.file,
+    script: payload.detectedTranscript || params.scriptHint || '',
+    voice,
+    stylePrompt,
+    durationSec: payload.durationSec || durationSec,
+    choreography: payload.choreography,
+    source: 'upload',
+    fileName: params.file.name,
+    mimeType,
+    detectedTranscript: payload.detectedTranscript,
+  };
+}
+
 export async function requestVoiceover(params: {
   text: string;
   voiceName: VoiceName;
@@ -251,6 +398,8 @@ export async function requestVoiceover(params: {
     stylePrompt,
     durationSec,
     choreography,
+    source: 'tts',
+    mimeType: 'audio/wav',
   };
 }
 
