@@ -174,33 +174,41 @@ function sanitizeChoreography(
 
 async function generateAudioChoreography(params: {
   base64Audio: string;
+  mimeType: 'audio/wav' | 'audio/mp3';
   durationSec: number;
   voiceEnvelope: number[];
   script: string;
   reelTitle: string;
   storyboardBeats: StoryboardBeatInput[];
-}): Promise<VoiceChoreographyOutput> {
+  isUploadedAudio?: boolean;
+}): Promise<VoiceChoreographyOutput & { detectedTranscript?: string }> {
   const beatsDesc = params.storyboardBeats
     .map((b, idx) => `Beat ${idx + 1} (${b.label}): ${b.hint}`)
     .join('\n');
 
-  const prompt = `Analiza este audio real en español (duración total exacta: ${params.durationSec} segundos) junto al guion usado como bias para acoplar en tiempo real una animación vertical de prevención de riesgos laborales (Consultoría SSO Chile).
+  const biasInstruction = params.isUploadedAudio
+    ? `El usuario subió su propia grabación de locución (${params.mimeType}). Usa el guion de referencia solo como contexto opcional, pero PRIORIZA SIEMPRE lo que realmente dice el locutor en el audio para fijar los tiempos exactos de beatTimingsSec y las frases de cues.`
+    : `Guion usado como bias para esta locución: "${params.script}".`;
+
+  const prompt = `Analiza este audio real en español (duración total exacta: ${params.durationSec} segundos) para acoplar en tiempo real una animación vertical de prevención de riesgos laborales (Consultoría SSO Chile).
 
 Cápsula: "${params.reelTitle}"
-Guion (bias): "${params.script}"
+Guion de referencia: "${params.script}"
+${biasInstruction}
 
 Hitos visuales de la animación (deben ocurrir en orden cronológico):
 ${beatsDesc}
 
 Instrucciones estrictas:
-1. Escucha el audio y devuelve exactamente 4 timestamps reales en segundos ("beatTimingsSec") donde la voz entra o enfatiza cada uno de los 4 hitos visuales en orden creciente entre 0.1 y ${(params.durationSec - 0.15).toFixed(2)} segundos.
-2. Genera entre 3 y 5 momentos de acoplamiento en vivo ("cues") que acompañen las frases clave del locutor en tiempo real:
+1. Escucha el audio completo y devuelve exactamente 4 timestamps reales en segundos ("beatTimingsSec") donde la voz entra o enfatiza cada uno de los 4 hitos visuales en orden creciente entre 0.1 y ${(params.durationSec - 0.15).toFixed(2)} segundos.
+2. Genera entre 3 y 5 momentos de acoplamiento en vivo ("cues") que acompañen las frases clave que realmente suenan en el audio en tiempo real:
    - "startSec" y "endSec": ventana exacta en segundos mientras el locutor pronuncia esa frase.
-   - "spokenPhrase": fragmento breve del guion que suena en ese momento.
-   - "visualBadge": rótulo visual corto de 2 a 5 palabras en español para mostrar acoplado al relato (ej. "100 dB(A) sin fono", "q = 3 dB en Chile", "99% uso ≠ protección", "¡No te lo saques más!").
+   - "spokenPhrase": fragmento breve literal que suena en el audio en ese momento.
+   - "visualBadge": rótulo visual corto de 2 a 5 palabras en español para mostrar acoplado al relato.
    - "accentHex": elige uno de "#DC2626" (alerta/peligro), "#D97706" (precaución/químico), "#0A1F44" (técnico/norma) o "#16A34A" (protección/solución).
    - "emphasis": "alert", "pop" o "pulse".
-3. "biasSummary": 1 frase breve explicando cómo quedó acoplada la animación al ritmo del guion.`;
+3. "detectedTranscript": transcripción fiel de lo hablado en el audio.
+4. "biasSummary": 1 frase breve explicando cómo quedó acoplada la animación al ritmo de la locución.`;
 
   const response = await ai.models.generateContent({
     model: 'gemini-4-hydrogen',
@@ -208,7 +216,7 @@ Instrucciones estrictas:
       parts: [
         {
           inlineData: {
-            mimeType: 'audio/wav',
+            mimeType: params.mimeType,
             data: params.base64Audio,
           },
         },
@@ -241,6 +249,7 @@ Instrucciones estrictas:
               required: ['startSec', 'endSec', 'spokenPhrase', 'visualBadge', 'accentHex', 'emphasis'],
             },
           },
+          detectedTranscript: { type: Type.STRING },
           biasSummary: { type: Type.STRING },
         },
         required: ['beatTimingsSec', 'cues', 'biasSummary'],
@@ -249,12 +258,35 @@ Instrucciones estrictas:
   });
 
   const parsed = JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
-  return sanitizeChoreography(parsed, params.durationSec, params.voiceEnvelope);
+  const base = sanitizeChoreography(parsed, params.durationSec, params.voiceEnvelope);
+  return {
+    ...base,
+    detectedTranscript:
+      typeof parsed.detectedTranscript === 'string' ? parsed.detectedTranscript.trim() : undefined,
+  };
+}
+
+function normalizeStoryboardBeats(rawBeats: unknown): StoryboardBeatInput[] {
+  const arr = Array.isArray(rawBeats) ? rawBeats : [];
+  if (arr.length === 4) {
+    return arr.map((b: Record<string, unknown>, idx: number) => ({
+      id: String(b?.id ?? `b${idx + 1}`),
+      sceneSec: Number(b?.sceneSec ?? idx * 3 + 0.5),
+      label: String(b?.label ?? `Hito ${idx + 1}`),
+      hint: String(b?.hint ?? `Hito visual ${idx + 1}`),
+    }));
+  }
+  return [
+    { id: 'b1', sceneSec: 0.5, label: 'Apertura', hint: 'Inicio del mensaje principal' },
+    { id: 'b2', sceneSec: 3.0, label: 'Desarrollo', hint: 'Concepto técnico central' },
+    { id: 'b3', sceneSec: 6.0, label: 'Evidencia', hint: 'Dato comparativo o gráfico' },
+    { id: 'b4', sceneSec: 8.5, label: 'Cierre', hint: 'Remate final y llamado a la acción' },
+  ];
 }
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '15mb' }));
 
   app.post('/api/tts', async (req, res) => {
     try {
@@ -274,21 +306,7 @@ async function startServer() {
         typeof req.body?.reelTitle === 'string' && req.body.reelTitle.trim()
           ? req.body.reelTitle.trim()
           : 'Cápsula SSO';
-      const rawBeats = Array.isArray(req.body?.storyboardBeats) ? req.body.storyboardBeats : [];
-      const storyboardBeats: StoryboardBeatInput[] =
-        rawBeats.length === 4
-          ? rawBeats.map((b: Record<string, unknown>, idx: number) => ({
-              id: String(b?.id ?? `b${idx + 1}`),
-              sceneSec: Number(b?.sceneSec ?? idx * 3 + 0.5),
-              label: String(b?.label ?? `Hito ${idx + 1}`),
-              hint: String(b?.hint ?? `Hito visual ${idx + 1}`),
-            }))
-          : [
-              { id: 'b1', sceneSec: 0.5, label: 'Apertura', hint: 'Inicio del mensaje principal' },
-              { id: 'b2', sceneSec: 3.0, label: 'Desarrollo', hint: 'Concepto técnico central' },
-              { id: 'b3', sceneSec: 6.0, label: 'Evidencia', hint: 'Dato comparativo o gráfico' },
-              { id: 'b4', sceneSec: 8.5, label: 'Cierre', hint: 'Remate final y llamado a la acción' },
-            ];
+      const storyboardBeats = normalizeStoryboardBeats(req.body?.storyboardBeats);
 
       if (!rawText) {
         return res.status(400).json({ error: 'El guion de locución no puede estar vacío.' });
@@ -344,6 +362,7 @@ async function startServer() {
 
       const choreography = await generateAudioChoreography({
         base64Audio,
+        mimeType: 'audio/wav',
         durationSec,
         voiceEnvelope,
         script: rawText,
@@ -369,6 +388,82 @@ async function startServer() {
       const message =
         err instanceof Error ? err.message : 'Error inesperado al generar la locución.';
       console.error('[TTS Error]', err);
+      return res.status(500).json({ error: message });
+    }
+  });
+
+  app.post('/api/choreography', async (req, res) => {
+    try {
+      if (!process.env.GEMINI_API_KEY) {
+        return res.status(500).json({
+          error: 'GEMINI_API_KEY no está configurada en el servidor (Settings > Secrets).',
+        });
+      }
+
+      const base64Audio = typeof req.body?.audioBase64 === 'string' ? req.body.audioBase64.trim() : '';
+      const rawMime = typeof req.body?.mimeType === 'string' ? req.body.mimeType.toLowerCase() : '';
+      const mimeType: 'audio/wav' | 'audio/mp3' | null =
+        rawMime === 'audio/mp3' || rawMime === 'audio/mpeg'
+          ? 'audio/mp3'
+          : rawMime === 'audio/wav' || rawMime === 'audio/x-wav' || rawMime === 'audio/wave'
+          ? 'audio/wav'
+          : null;
+
+      if (!base64Audio || !mimeType) {
+        return res.status(400).json({
+          error: 'Debes subir un archivo de audio válido en formato MP3 o WAV.',
+        });
+      }
+
+      const clientDuration =
+        typeof req.body?.durationSec === 'number' && Number.isFinite(req.body.durationSec)
+          ? Math.max(1, Math.min(180, req.body.durationSec))
+          : null;
+
+      let durationSec = clientDuration ?? 14;
+      let voiceEnvelope: number[] = Array.isArray(req.body?.voiceEnvelope)
+        ? req.body.voiceEnvelope
+            .slice(0, 64)
+            .map((n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0))
+        : [];
+
+      if (mimeType === 'audio/wav' && (!clientDuration || voiceEnvelope.length === 0)) {
+        const wavMetrics = extractWavMetrics(Buffer.from(base64Audio, 'base64'));
+        if (!clientDuration) durationSec = wavMetrics.durationSec;
+        if (voiceEnvelope.length === 0) voiceEnvelope = wavMetrics.voiceEnvelope;
+      }
+
+      if (voiceEnvelope.length === 0) {
+        voiceEnvelope = new Array(48).fill(0.45);
+      }
+
+      const script = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+      const reelTitle =
+        typeof req.body?.reelTitle === 'string' && req.body.reelTitle.trim()
+          ? req.body.reelTitle.trim()
+          : 'Cápsula SSO';
+      const storyboardBeats = normalizeStoryboardBeats(req.body?.storyboardBeats);
+
+      const { detectedTranscript, ...choreography } = await generateAudioChoreography({
+        base64Audio,
+        mimeType,
+        durationSec,
+        voiceEnvelope,
+        script,
+        reelTitle,
+        storyboardBeats,
+        isUploadedAudio: true,
+      });
+
+      return res.json({
+        durationSec,
+        choreography,
+        detectedTranscript,
+      });
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : 'Error al analizar la locución cargada.';
+      console.error('[Choreography Upload Error]', err);
       return res.status(500).json({ error: message });
     }
   });
