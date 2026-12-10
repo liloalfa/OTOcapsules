@@ -13,7 +13,6 @@ import {
   Play,
   RotateCcw,
   Sparkles,
-  Upload,
   Volume2,
   VolumeX,
   X,
@@ -27,7 +26,6 @@ import {
   getDefaultStyleForVoice,
   getEffectiveDuration,
   requestVoiceover,
-  uploadVoiceoverFile,
   VOICE_OPTIONS,
   type GeneratedVoiceover,
   type VoiceName,
@@ -88,13 +86,10 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
     voiceover?.script ?? savedDefault.script
   );
   const [ttsLoading, setTtsLoading] = useState(false);
-  const [uploadLoading, setUploadLoading] = useState(false);
-  const [isDraggingAudio, setIsDraggingAudio] = useState(false);
   const [ttsError, setTtsError] = useState('');
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const rafRef = useRef<number | null>(null);
   const lastRef = useRef<number | null>(null);
   const timeRef = useRef<number>(0);
@@ -264,34 +259,6 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
       setTtsError(err instanceof Error ? err.message : 'No se pudo generar la locución.');
     } finally {
       setTtsLoading(false);
-    }
-  };
-
-  const handleAudioFile = async (file: File | null | undefined) => {
-    if (!file) return;
-    setUploadLoading(true);
-    setTtsError('');
-    try {
-      const uploaded = await uploadVoiceoverFile({
-        file,
-        scriptHint: scriptText.trim(),
-        reelTitle: reel.title,
-        storyboardBeats: reel.storyboardBeats,
-        fallbackVoice: selectedVoice,
-        fallbackStyle: stylePrompt.trim(),
-      });
-      onSaveVoiceover(reel.id, uploaded);
-      if (uploaded.detectedTranscript) {
-        setScriptText(uploaded.detectedTranscript);
-      }
-      timeRef.current = 0;
-      setTimeSec(0);
-      setIsPlaying(true);
-    } catch (err) {
-      setTtsError(err instanceof Error ? err.message : 'No se pudo cargar el archivo de audio.');
-    } finally {
-      setUploadLoading(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
@@ -512,32 +479,9 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
 
             {/* Voiceover & Real-Time Choreography Generator Studio */}
             <div
-              className={`p-4 rounded-lg border space-y-3 transition-colors ${
-                isDraggingAudio
-                  ? 'bg-[#EFF6FF] border-[#0A1F44]'
-                  : 'bg-[#F9FAFB] border-[#E5E7EB]'
-              }`}
+              className="p-4 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] space-y-3"
               style={{ borderLeft: '4px solid #0A1F44' }}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setIsDraggingAudio(true);
-              }}
-              onDragLeave={() => setIsDraggingAudio(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setIsDraggingAudio(false);
-                void handleAudioFile(e.dataTransfer.files?.[0]);
-              }}
             >
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".mp3,.wav,audio/mpeg,audio/mp3,audio/wav,audio/x-wav"
-                onChange={(e) => void handleAudioFile(e.target.files?.[0])}
-                className="hidden"
-                aria-label="Subir locución en MP3 o WAV"
-              />
-
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Mic className="w-4 h-4 text-[#0A1F44]" />
@@ -547,10 +491,7 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
                 </div>
                 {voiceover ? (
                   <span className="text-xs font-semibold text-[#16A34A] tabular-nums-data">
-                    {voiceover.source === 'upload' && voiceover.fileName
-                      ? `${voiceover.fileName} (${voiceover.durationSec.toFixed(1)}s)`
-                      : `Audio ${voiceover.durationSec.toFixed(1)}s`}{' '}
-                    · Video {effectiveDuration.toFixed(1)}s ✓
+                    Audio {voiceover.durationSec.toFixed(1)}s · Video {effectiveDuration.toFixed(1)}s ✓
                   </span>
                 ) : savedDefault.isCustomDefault ? (
                   <span className="text-xs font-semibold text-[#0A1F44]">
@@ -559,13 +500,12 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
                 ) : null}
               </div>
 
-              <div className="flex flex-col sm:flex-row flex-wrap gap-2">
+              <div className="flex flex-col sm:flex-row gap-2">
                 <select
                   value={selectedVoice}
                   onChange={(e) => handleVoiceChange(e.target.value as VoiceName)}
-                  disabled={ttsLoading || uploadLoading}
                   aria-label="Seleccionar voz de locución"
-                  className="flex-1 min-w-[190px] px-3 py-1.5 rounded-md bg-white border border-[#D1D5DB] text-xs font-medium text-[#111827] focus:outline-2 focus:outline-[#0A1F44]"
+                  className="flex-1 px-3 py-1.5 rounded-md bg-white border border-[#D1D5DB] text-xs font-medium text-[#111827] focus:outline-2 focus:outline-[#0A1F44]"
                 >
                   {VOICE_OPTIONS.map((v) => (
                     <option key={v.id} value={v.id}>
@@ -577,7 +517,7 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
                 <button
                   type="button"
                   onClick={handleGenerateVoiceover}
-                  disabled={ttsLoading || uploadLoading}
+                  disabled={ttsLoading}
                   className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[#0A1F44] text-white text-xs font-semibold hover:bg-[#122E63] disabled:opacity-60 cursor-pointer whitespace-nowrap"
                 >
                   {ttsLoading ? (
@@ -593,40 +533,19 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
                   )}
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={ttsLoading || uploadLoading}
-                  title="Sube o arrastra un audio .mp3 o .wav para ajustar y acoplar el video"
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-white border border-[#0A1F44] text-[#0A1F44] text-xs font-semibold hover:bg-[#EFF6FF] disabled:opacity-60 cursor-pointer whitespace-nowrap"
-                >
-                  {uploadLoading ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      Ajustando video...
-                    </>
-                  ) : (
-                    <>
-                      <Upload className="w-3.5 h-3.5" />
-                      Cargar .mp3 / .wav
-                    </>
-                  )}
-                </button>
-
                 {voiceover && (
                   <button
                     type="button"
-                    onClick={() => {
-                      const ext = voiceover.mimeType === 'audio/mp3' ? 'mp3' : 'wav';
+                    onClick={() =>
                       downloadWavAudio(
                         voiceover.blob,
-                        `${String(reel.id).padStart(2, '0')}-${reel.slug}-locucion.${ext}`
-                      );
-                    }}
+                        `${String(reel.id).padStart(2, '0')}-${reel.slug}-locucion.wav`
+                      )
+                    }
                     className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-white border border-[#D1D5DB] text-[#0A1F44] text-xs font-semibold hover:bg-[#F3F4F6] cursor-pointer whitespace-nowrap"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    {voiceover.mimeType === 'audio/mp3' ? '.mp3' : '.wav'}
+                    .wav
                   </button>
                 )}
               </div>
