@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { MotionConfig, motion } from 'motion/react';
 import { ExternalLink, Loader2, Mic, Play, Square } from 'lucide-react';
 import { REELS, THEME_GROUPS, type ReelMeta, type ThemeId } from './data/reels';
 import { ConsultoriaLogoSvg, OtoCircleSvg } from './components/OtoMarks';
@@ -136,6 +137,10 @@ export default function App() {
   };
 
   return (
+    <MotionConfig
+      reducedMotion="user"
+      transition={{ type: 'spring', mass: 0.8, stiffness: 220, damping: 24 }}
+    >
     <div className="min-h-screen bg-[#F9FAFB] text-[#111827] flex flex-col">
       {/* Top Bar (flat crisp engineering + exact Consultoría SSO Navy logo & OTO mark) */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-[#E5E7EB]">
@@ -227,7 +232,13 @@ export default function App() {
               >
                 {batchProgress ? (
                   <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <motion.span
+                      animate={{ rotate: 360 }}
+                      transition={{ repeat: Infinity, duration: 0.9, ease: [0.65, 0, 0.35, 1] }}
+                      className="inline-flex"
+                    >
+                      <Loader2 className="w-3.5 h-3.5" />
+                    </motion.span>
                     Generando {batchProgress.current}/{batchProgress.total} (Detener)
                   </>
                 ) : (
@@ -338,10 +349,11 @@ export default function App() {
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-                  {groupReels.map((reel) => (
+                  {groupReels.map((reel, idx) => (
                     <ReelThumbnailCard
                       key={reel.id}
                       reel={reel}
+                      index={idx}
                       globalAutoPlay={globalAutoPlay}
                       voiceover={voiceovers[reel.id]}
                       onOpen={setSelectedReel}
@@ -394,5 +406,6 @@ export default function App() {
         />
       )}
     </div>
+    </MotionConfig>
   );
 }

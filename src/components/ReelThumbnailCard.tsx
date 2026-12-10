@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import { Play, Volume2 } from 'lucide-react';
 import type { ReelMeta } from '../data/reels';
 import { getEffectiveDuration, type GeneratedVoiceover } from '../utils/voiceover';
@@ -6,13 +7,65 @@ import { ReelSvgCanvas } from './reels/ReelSvgCanvas';
 
 interface ReelThumbnailCardProps {
   reel: ReelMeta;
+  index?: number;
   globalAutoPlay: boolean;
   voiceover?: GeneratedVoiceover;
   onOpen: (reel: ReelMeta) => void;
 }
 
+const CARD_SPRING = {
+  type: 'spring' as const,
+  mass: 0.8,
+  stiffness: 220,
+  damping: 24,
+  velocity: 1.8,
+};
+
+const cardContainerVariants = {
+  hidden: {
+    opacity: 0,
+    y: 22,
+    scale: 0.92,
+  },
+  visible: (index: number) => ({
+    opacity: 1,
+    y: 0,
+    scale: 1,
+    transition: {
+      ...CARD_SPRING,
+      delay: Math.min(index, 7) * 0.045,
+      when: 'beforeChildren' as const,
+      staggerChildren: 0.045,
+    },
+  }),
+};
+
+const metaRevealVariants = {
+  hidden: { opacity: 0, y: 10 },
+  visible: {
+    opacity: 1,
+    y: 0,
+    transition: CARD_SPRING,
+  },
+};
+
+const titleVerticalClipVariants = {
+  hidden: {
+    clipPath: 'inset(100% 0% 0% 0%)',
+    y: 14,
+    opacity: 0,
+  },
+  visible: {
+    clipPath: 'inset(0% 0% 0% 0%)',
+    y: 0,
+    opacity: 1,
+    transition: CARD_SPRING,
+  },
+};
+
 export const ReelThumbnailCard: React.FC<ReelThumbnailCardProps> = ({
   reel,
+  index = 0,
   globalAutoPlay,
   voiceover,
   onOpen,
@@ -21,6 +74,7 @@ export const ReelThumbnailCard: React.FC<ReelThumbnailCardProps> = ({
   const scaledPreviewTime = (reel.previewTimeSec / reel.durationSec) * effectiveDuration;
 
   const [isHovered, setIsHovered] = useState(false);
+  const [clickFlash, setClickFlash] = useState(false);
   const [timeSec, setTimeSec] = useState(scaledPreviewTime);
   const rafRef = useRef<number | null>(null);
   const lastRef = useRef<number | null>(null);
@@ -53,16 +107,39 @@ export const ReelThumbnailCard: React.FC<ReelThumbnailCardProps> = ({
     };
   }, [shouldAnimate, isHovered, effectiveDuration, scaledPreviewTime]);
 
+  const handleTriggerOpen = () => {
+    setClickFlash(true);
+    setTimeout(() => setClickFlash(false), 480);
+    onOpen(reel);
+  };
+
   return (
-    <article
-      className="group flex flex-col bg-white border border-[#E5E7EB] rounded-lg overflow-hidden transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md hover:border-[#9CA3AF]"
+    <motion.article
+      custom={index}
+      variants={cardContainerVariants}
+      initial="hidden"
+      whileInView="visible"
+      viewport={{ once: true, amount: 0.12 }}
+      whileHover={{ y: -3, transition: CARD_SPRING }}
+      whileTap={{ scale: 0.96, transition: CARD_SPRING }}
+      className={`group relative flex flex-col bg-white border border-[#E5E7EB] rounded-lg overflow-hidden hover:shadow-md hover:border-[#9CA3AF] ${
+        clickFlash ? 'ui-border-flash' : ''
+      }`}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
     >
+      {/* Border flash overlay on click */}
+      {clickFlash && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-20 rounded-lg ring-2 ring-[#16A34A] ui-border-flash"
+        />
+      )}
+
       {/* 9:16 Vertical Thumbnail Stage */}
       <button
         type="button"
-        onClick={() => onOpen(reel)}
+        onClick={handleTriggerOpen}
         className="relative w-full aspect-[9/16] bg-[#F9FAFB] overflow-hidden text-left focus-visible:outline-2 focus-visible:outline-[#0A1F44] cursor-pointer"
         aria-label={`Reproducir cápsula ${reel.id}: ${reel.title}`}
       >
@@ -74,22 +151,40 @@ export const ReelThumbnailCard: React.FC<ReelThumbnailCardProps> = ({
           className="w-full h-full block"
         />
 
-        {/* Subtle Hover Play Affordance */}
-        <div className="pointer-events-none absolute inset-0 bg-[#0A1F44]/0 group-hover:bg-[#0A1F44]/10 transition-colors duration-150 flex items-center justify-center">
-          <span className="opacity-0 group-hover:opacity-100 transition-opacity duration-150 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0A1F44] text-white text-xs font-semibold shadow-lg">
+        {/* Spring Hover Play Affordance */}
+        <motion.div
+          animate={{
+            backgroundColor: isHovered ? 'rgba(10, 31, 68, 0.10)' : 'rgba(10, 31, 68, 0)',
+          }}
+          transition={CARD_SPRING}
+          className="pointer-events-none absolute inset-0 flex items-center justify-center"
+        >
+          <motion.span
+            initial={false}
+            animate={
+              isHovered
+                ? { opacity: 1, scale: 1, y: 0 }
+                : { opacity: 0, scale: 0.9, y: 8 }
+            }
+            transition={CARD_SPRING}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0A1F44] text-white text-xs font-semibold shadow-lg"
+          >
             <Play className="w-3.5 h-3.5 fill-current" />
             Abrir reproductor
-          </span>
-        </div>
+          </motion.span>
+        </motion.div>
       </button>
 
-      {/* Flat Crisp Metadata Footer */}
+      {/* Flat Crisp Metadata Footer with 45ms internal stagger + vertical clip-path title */}
       <div
         className="p-4 flex-1 flex flex-col justify-between border-t border-[#E5E7EB]"
         style={{ borderLeft: `4px solid ${reel.accentHex}` }}
       >
         <div>
-          <div className="flex items-center justify-between gap-2 text-xs text-[#6B7280] tabular-nums-data">
+          <motion.div
+            variants={metaRevealVariants}
+            className="flex items-center justify-between gap-2 text-xs text-[#6B7280] tabular-nums-data"
+          >
             <span className="inline-flex items-center gap-1.5">
               #{String(reel.id).padStart(2, '0')} · {voiceover ? effectiveDuration.toFixed(1) : reel.durationSec}s · 9:16
               {voiceover && (
@@ -99,36 +194,45 @@ export const ReelThumbnailCard: React.FC<ReelThumbnailCardProps> = ({
               )}
             </span>
             <span className="truncate">{reel.platforms}</span>
-          </div>
+          </motion.div>
 
-          <h3 className="mt-1.5 text-[15px] font-bold text-[#0A1F44] leading-snug">
+          <motion.h3
+            variants={titleVerticalClipVariants}
+            className="mt-1.5 text-[15px] font-bold text-[#0A1F44] leading-snug"
+          >
             <button
               type="button"
-              onClick={() => onOpen(reel)}
+              onClick={handleTriggerOpen}
               className="text-left hover:underline focus-visible:outline-none cursor-pointer"
             >
               {reel.title}
             </button>
-          </h3>
+          </motion.h3>
 
-          <p className="mt-1.5 text-[13px] text-[#4B5563] leading-relaxed line-clamp-2">
+          <motion.p
+            variants={metaRevealVariants}
+            className="mt-1.5 text-[13px] text-[#4B5563] leading-relaxed line-clamp-2"
+          >
             {reel.hook}
-          </p>
+          </motion.p>
         </div>
 
-        <div className="mt-3 pt-2.5 border-t border-[#F3F4F6] flex items-center justify-between gap-2 text-xs">
+        <motion.div
+          variants={metaRevealVariants}
+          className="mt-3 pt-2.5 border-t border-[#F3F4F6] flex items-center justify-between gap-2 text-xs"
+        >
           <span className="tabular-nums-data font-semibold text-[#16A34A] truncate">
             {reel.keyStat}
           </span>
           <button
             type="button"
-            onClick={() => onOpen(reel)}
+            onClick={handleTriggerOpen}
             className="shrink-0 font-semibold text-[#0A1F44] hover:text-[#16A34A] transition-colors cursor-pointer"
           >
             Ver / Exportar →
           </button>
-        </div>
+        </motion.div>
       </div>
-    </article>
+    </motion.article>
   );
 };

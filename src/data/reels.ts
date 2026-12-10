@@ -87,8 +87,8 @@ export const REELS: ReelMeta[] = [
     storyboardBeats: [
       { id: 'b1', sceneSec: 0.4, label: '100 dB(A) sin fono', hint: 'Apertura pregunta sobre sacarse el protector a 100 decibeles' },
       { id: 'b2', sceneSec: 3.2, label: 'Razón de cambio 3 dB', hint: 'Mención a razón de cambio de 3 dB en Chile y caída de atenuación' },
-      { id: 'b3', sceneSec: 6.4, label: '99% uso ≠ protección', hint: 'Comparación 99% de uso vs 99% de protección y barras DRD' },
-      { id: 'b4', sceneSec: 8.2, label: 'Veredicto final', hint: 'Cierre y remate para no sacarse más el protector auditivo' },
+      { id: 'b3', sceneSec: 4.2, label: '99% uso ≠ protección', hint: 'Comparación 99% de uso vs 99% de protección y barras DRD' },
+      { id: 'b4', sceneSec: 5.2, label: 'Veredicto final', hint: 'Cierre y remate para no sacarse más el protector auditivo' },
     ],
   },
   {
@@ -176,18 +176,18 @@ export const REELS: ReelMeta[] = [
     previewTimeSec: 10.5,
     title: 'El Oído no es solo un Micrófono (Efecto Bomba)',
     hook: 'El ruido sacude los estereocilios mientras el solvente genera estrés oxidativo (ROS). Juntos multiplican la pérdida.',
-    keyStat: '46 Cóclea · 21 Vía Central · Factor hasta ×2.60',
+    keyStat: '46 Cóclea · 21 Vía Central · Doble ataque',
     normativeRefs: 'Ruta Educativa Láminas 1–3 · EU-OSHA / ISP',
     platforms: 'IG Reels · TikTok · YouTube Shorts',
     ctaText: 'Recorre la Ruta Educativa en oto.consultoria-sso.cl',
     voiceoverScript:
-      'El oído no es solo un micrófono. El ruido quiebra los estereocilios y el químico libera estrés oxidativo que destruye la cóclea o daña la vía central. Juntos provocan un efecto bomba con factor de hasta dos coma seis. Aprende más en oto punto consultoria guion sso punto cl.',
+      'El oído no es solo un micrófono. El ruido quiebra los estereocilios y el químico libera estrés oxidativo que destruye la cóclea o daña la vía central. Juntos provocan un efecto bomba que multiplica la pérdida auditiva. Aprende más en oto punto consultoria guion sso punto cl.',
     socialCaption:
       '🔬 El oído no es solo un micrófono mecánico.\n\nMientras el ruido daña físicamente los estereocilios en el Órgano de Corti, los agentes ototóxicos atacan por vía vascular (estrés oxidativo ROS en la cóclea o neurotoxicidad en la vía central).\n\nExplora la Ruta Educativa interactiva completa (4 láminas + Audio Briefing) en 👉 https://oto.consultoria-sso.cl\n\n#Ototoxicidad #SaludAuditiva #HigieneIndustrial #PREXOR',
     storyboardBeats: [
       { id: 'b1', sceneSec: 0.4, label: 'No es solo micrófono', hint: 'Apertura diciendo que el oído no es solo un micrófono' },
       { id: 'b2', sceneSec: 3.2, label: 'Estereocilios + ROS', hint: 'Quiebre mecánico y estrés oxidativo químico' },
-      { id: 'b3', sceneSec: 6.4, label: 'Efecto Bomba ×2.60', hint: 'Convergencia y factor de sinergia de hasta 2,6' },
+      { id: 'b3', sceneSec: 6.4, label: 'Efecto Bomba coclear', hint: 'Convergencia de daño mecánico y estrés oxidativo' },
       { id: 'b4', sceneSec: 9.4, label: '46 Cóclea · 21 Central', hint: 'División cóclea vs vía central y cierre' },
     ],
   },

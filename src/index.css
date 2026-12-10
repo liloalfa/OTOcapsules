@@ -3,6 +3,8 @@
 @theme {
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --ease-spring: cubic-bezier(0.22, 1.28, 0.36, 1);
+  --ease-spring-snappy: cubic-bezier(0.18, 1.32, 0.32, 1);
 }
 
 @layer base {
@@ -12,9 +14,29 @@
     color: #111827;
     scroll-behavior: smooth;
   }
+
+  * {
+    transition-timing-function: var(--ease-spring);
+  }
 }
 
 .tabular-nums-data {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+@keyframes borderFlashPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.7), inset 0 0 0 2px rgba(22, 163, 74, 0.9);
+  }
+  55% {
+    box-shadow: 0 0 0 6px rgba(22, 163, 74, 0.18), inset 0 0 0 2px rgba(22, 163, 74, 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 10px rgba(22, 163, 74, 0), inset 0 0 0 0 rgba(22, 163, 74, 0);
+  }
+}
+
+.ui-border-flash {
+  animation: borderFlashPulse 460ms var(--ease-spring) forwards;
 }

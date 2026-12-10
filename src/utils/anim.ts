@@ -26,12 +26,23 @@ export const seg = (t: number, start: number, end: number) =>
   end <= start ? (t >= start ? 1 : 0) : clamp01((t - start) / (end - start));
 export const lerp = (a: number, b: number, p: number) => a + (b - a) * p;
 
-// Studio easing curves (no linear, no generic default ease)
-export const easeOut = cubicBezier(0.22, 1, 0.36, 1);
-export const easeInOut = cubicBezier(0.45, 0, 0.55, 1);
+// Studio spring & expressive motion curves (no linear, no generic default ease)
+export const springBezierOut = cubicBezier(0.22, 1.28, 0.36, 1);
+export const expressiveInOut = cubicBezier(0.65, 0, 0.35, 1);
 export const power3InOut = cubicBezier(0.65, 0, 0.35, 1);
-export const power2In = cubicBezier(0.55, 0.05, 0.68, 0.53);
 export const power4Out = cubicBezier(0.16, 1, 0.3, 1);
+export const power3In = cubicBezier(0.55, 0.055, 0.675, 0.19);
+
+/** Canonical spring configuration requested for all UI card entrances */
+export const UI_SPRING = {
+  mass: 0.8,
+  stiffness: 220,
+  damping: 24,
+  overshoot: 0.02, // 2% overshoot
+} as const;
+
+/** Internal element cascade stagger: 45ms */
+export const UI_STAGGER_SEC = 0.045;
 
 export function expoOut(x: number): number {
   const p = clamp01(x);
@@ -50,6 +61,139 @@ export function elasticOut(x: number): number {
   if (p === 0 || p === 1) return p;
   const c4 = (2 * Math.PI) / 3.2;
   return Math.pow(2, -9 * p) * Math.sin((p * 9 - 0.75) * c4) + 1;
+}
+
+/**
+ * Exact damped harmonic oscillator ODE solver for spring physics:
+ *   mass = 0.8, stiffness = 220, damping = 24
+ *   -> omega0 = sqrt(220 / 0.8) = 16.583 rad/s
+ *   -> zeta   = 24 / (2 * sqrt(0.8 * 220)) = 0.9045
+ *   -> omegad = omega0 * sqrt(1 - zeta^2) = 7.071 rad/s
+ * Initial velocity v0 calibrated so normalized output reaches 1.02 (+2% overshoot)
+ * before settling cleanly to 1.00.
+ */
+export function solveSpring2Pct(
+  elapsedSec: number,
+  initialVelocity = 19.0,
+  mass: number = UI_SPRING.mass,
+  stiffness: number = UI_SPRING.stiffness,
+  damping: number = UI_SPRING.damping
+): number {
+  if (elapsedSec <= 0) return 0;
+  if (elapsedSec >= 0.85) return 1;
+  const omega0 = Math.sqrt(stiffness / mass);
+  const zeta = damping / (2 * Math.sqrt(mass * stiffness));
+  const decay = Math.exp(-zeta * omega0 * elapsedSec);
+  if (zeta < 1) {
+    const omegad = omega0 * Math.sqrt(1 - zeta * zeta);
+    const b = (zeta * omega0 - initialVelocity) / omegad;
+    return 1 - decay * (Math.cos(omegad * elapsedSec) + b * Math.sin(omegad * elapsedSec));
+  }
+  const b = zeta * omega0 - initialVelocity;
+  return 1 - decay * (1 + b * elapsedSec);
+}
+
+/**
+ * UI card entrance using (mass: 0.8, stiffness: 220, damping: 24) spring
+ * with a calibrated 2% scale overshoot (0.90 -> 1.02 -> 1.00) and 45ms internal stagger:
+ *   +0ms   container enters
+ *   +45ms  title reveals via vertical clip-path
+ *   +90ms  internal content item 1
+ *   +135ms internal content item 2
+ * Plus simulated cursor click compression to scale(0.96) + border flash.
+ */
+export interface SpringCardCascadeState {
+  visible: boolean;
+  opacity: number;
+  scale: number;
+  translateY: number;
+  titleClipP: number; // 0..1 vertical clip-path progress (stagger +45ms)
+  titleOffsetY: number;
+  inner1P: number; // stagger +90ms
+  inner2P: number; // stagger +135ms
+  clickScale: number; // 1.0 -> 0.96 -> 1.02 -> 1.0 on click
+  borderFlash: number; // 0..1 border highlight pulse on click
+}
+
+export function springCardCascade(
+  t: number,
+  startSec: number,
+  clickAtSec?: number
+): SpringCardCascadeState {
+  const dt = t - startSec;
+  if (dt <= 0) {
+    return {
+      visible: false,
+      opacity: 0,
+      scale: 0.9,
+      translateY: 26,
+      titleClipP: 0,
+      titleOffsetY: 18,
+      inner1P: 0,
+      inner2P: 0,
+      clickScale: 1,
+      borderFlash: 0,
+    };
+  }
+
+  // Spring ODE for scale (v0=32.5 -> 0.90 + 0.10*p peaks at 1.020 = +2% overshoot)
+  const scaleSpring = solveSpring2Pct(dt, 32.5);
+  const posSpring = solveSpring2Pct(dt, 19.0); // peaks at 1.020
+  const opacity = clamp01(solveSpring2Pct(dt * 1.45, 19.0));
+
+  // Stagger +45ms for vertical clip-path title reveal
+  const titleDt = dt - UI_STAGGER_SEC;
+  const titleClipP = titleDt > 0 ? clamp01(solveSpring2Pct(titleDt, 19.0)) : 0;
+  const titleOffsetY = titleDt > 0 ? lerp(18, 0, solveSpring2Pct(titleDt, 19.0)) : 18;
+
+  // Stagger +90ms & +135ms for inner elements
+  const inner1Dt = dt - UI_STAGGER_SEC * 2;
+  const inner2Dt = dt - UI_STAGGER_SEC * 3;
+  const inner1P = inner1Dt > 0 ? solveSpring2Pct(inner1Dt, 19.0) : 0;
+  const inner2P = inner2Dt > 0 ? solveSpring2Pct(inner2Dt, 19.0) : 0;
+
+  // Simulated cursor click response: scale(0.96) press + spring release + border flash
+  let clickScale = 1;
+  let borderFlash = 0;
+  if (clickAtSec !== undefined && t >= clickAtSec) {
+    const cdt = t - clickAtSec;
+    if (cdt < 0.14) {
+      // Press down quickly into scale(0.96) using spring snap
+      const pressP = solveSpring2Pct(cdt * 2.2, 16.0);
+      clickScale = lerp(1, 0.96, clamp01(pressP));
+    } else if (cdt < 0.72) {
+      // Release back from 0.96 with spring (mass 0.8, stiffness 220, damping 24)
+      const relP = solveSpring2Pct(cdt - 0.14, 19.0);
+      clickScale = lerp(0.96, 1, relP);
+    }
+
+    // Border flash ("destello en el borde") peaks rapidly then fades over 0.65s
+    if (cdt < 0.68) {
+      const rise = clamp01(solveSpring2Pct(cdt * 3.2, 18.0));
+      const fall = clamp01(1 - Math.pow(cdt / 0.68, 1.4));
+      borderFlash = cdt < 0.1 ? rise : fall;
+    }
+  }
+
+  return {
+    visible: opacity > 0.005,
+    opacity,
+    scale: lerp(0.9, 1, scaleSpring) * clickScale,
+    translateY: lerp(26, 0, posSpring),
+    titleClipP,
+    titleOffsetY,
+    inner1P,
+    inner2P,
+    clickScale,
+    borderFlash,
+  };
+}
+
+/**
+ * Convenience spring progress (0 -> 1.02 -> 1.0) using mass=0.8, stiffness=220, damping=24.
+ */
+export function springAt(t: number, startSec: number): number {
+  return solveSpring2Pct(t - startSec, 19.0);
 }
 
 /**
@@ -76,19 +220,19 @@ export function slamWithShake(
 }
 
 /**
- * Anticipation (slight dip 0.96) + spring overshoot settle (1.05 -> 1.0).
+ * Anticipation (slight dip 0.96) + spring overshoot settle (1.02 -> 1.0).
  */
 export function anticipatePop(t: number, startSec: number, durSec = 0.52): number {
   const p = seg(t, startSec, startSec + durSec);
   if (p <= 0) return 0;
   if (p < 0.18) {
-    return lerp(0.84, 0.95, easeOut(p / 0.18));
+    return lerp(0.84, 0.95, springBezierOut(p / 0.18));
   }
-  return lerp(0.95, 1, backOut((p - 0.18) / 0.82, 1.8));
+  return lerp(0.95, 1, solveSpring2Pct((p - 0.18) * durSec, 28.0));
 }
 
 /**
- * Slow continuous camera push-in during holds (eliminates dead frames).
+ * Slow continuous camera push-in during holds (expressive cubic-bezier, non-linear).
  */
 export function cameraPush(
   t: number,
@@ -97,7 +241,7 @@ export function cameraPush(
   fromScale = 1,
   toScale = 1.045
 ): number {
-  return lerp(fromScale, toScale, easeInOut(seg(t, startSec, endSec)));
+  return lerp(fromScale, toScale, expressiveInOut(seg(t, startSec, endSec)));
 }
 
 /**
@@ -110,22 +254,22 @@ export function windowOpacity(
   exitStart: number,
   exitEnd: number
 ): number {
-  const enter = easeOut(seg(t, enterStart, enterEnd));
-  const exit = power2In(seg(t, exitStart, exitEnd));
+  const enter = power4Out(seg(t, enterStart, enterEnd));
+  const exit = power3In(seg(t, exitStart, exitEnd));
   return clamp01(enter * (1 - exit));
 }
 
 /**
- * Flash-through-white beat transition opacity pulse.
+ * Flash-through-white beat transition opacity pulse (non-linear power curve).
  */
 export function flashPulse(t: number, centerSec: number, widthSec = 0.24): number {
   const dist = Math.abs(t - centerSec);
   if (dist >= widthSec * 0.5) return 0;
-  return (1 - dist / (widthSec * 0.5)) * 0.55;
+  return Math.pow(1 - dist / (widthSec * 0.5), 1.6) * 0.55;
 }
 
 /**
- * Type-on helper (~14 chars/sec) with deterministic blinking caret.
+ * Type-on helper (~16 chars/sec) with deterministic blinking caret.
  */
 export function typeOnText(
   text: string,

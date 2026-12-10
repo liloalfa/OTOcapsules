@@ -136,19 +136,30 @@ export const StudioCursor: React.FC<{
   opacity?: number;
 }> = ({ x, y, pressed = false, rippleP = 0, opacity = 1 }) => {
   if (opacity <= 0.01) return null;
-  const s = pressed ? 0.84 : 1;
+  const s = pressed ? 0.82 : 1;
   return (
     <g opacity={opacity} transform={`translate(${x}, ${y})`}>
       {rippleP > 0 && rippleP < 1 && (
-        <circle
-          cx="0"
-          cy="0"
-          r={10 + rippleP * 44}
-          fill="none"
-          stroke="#16A34A"
-          strokeWidth={Math.max(1, 4 * (1 - rippleP))}
-          opacity={1 - rippleP}
-        />
+        <>
+          <circle
+            cx="0"
+            cy="0"
+            r={10 + rippleP * 48}
+            fill="none"
+            stroke="#16A34A"
+            strokeWidth={Math.max(1, 4.5 * (1 - rippleP))}
+            opacity={1 - rippleP}
+          />
+          <circle
+            cx="0"
+            cy="0"
+            r={4 + rippleP * 26}
+            fill="none"
+            stroke="#86EFAC"
+            strokeWidth={Math.max(0.8, 2.5 * (1 - rippleP))}
+            opacity={(1 - rippleP) * 0.85}
+          />
+        </>
       )}
       <g transform={`scale(${s})`}>
         <path
@@ -159,6 +170,285 @@ export const StudioCursor: React.FC<{
           strokeLinejoin="round"
         />
       </g>
+    </g>
+  );
+};
+
+/** Crisp glowing border flash ("destello en el borde") triggered on simulated card click */
+export const CardBorderFlash: React.FC<{
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rx?: number;
+  flash: number; // 0..1
+  color?: string;
+}> = ({ x, y, width, height, rx = 16, flash, color = '#4ADE80' }) => {
+  if (flash <= 0.01) return null;
+  const pad = (1 - flash) * 8;
+  return (
+    <g pointerEvents="none">
+      <rect
+        x={x - pad}
+        y={y - pad}
+        width={width + pad * 2}
+        height={height + pad * 2}
+        rx={rx + pad * 0.4}
+        fill="none"
+        stroke={color}
+        strokeWidth={3 + flash * 6}
+        opacity={flash * 0.42}
+      />
+      <rect
+        x={x}
+        y={y}
+        width={width}
+        height={height}
+        rx={rx}
+        fill="none"
+        stroke="#FFFFFF"
+        strokeWidth={2 + flash * 3.5}
+        opacity={flash * 0.92}
+      />
+      <rect
+        x={x}
+        y={y}
+        width={width}
+        height={height}
+        rx={rx}
+        fill="none"
+        stroke={color}
+        strokeWidth={2.5 + flash * 2.5}
+        opacity={flash * 0.95}
+      />
+    </g>
+  );
+};
+
+/** Vertical clip-path reveal for card titles (staggered +45ms after container) */
+export const VerticalClipTitle: React.FC<{
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  progress: number; // 0..1
+  offsetY?: number;
+  children: React.ReactNode;
+}> = ({ id, x, y, width, height, progress, offsetY = 0, children }) => {
+  const p = Math.max(0, Math.min(1, progress));
+  if (p <= 0.005) return null;
+  const revealH = height * p;
+  const revealY = y + height - revealH;
+  return (
+    <g>
+      <defs>
+        <clipPath id={id}>
+          <rect x={x} y={revealY} width={width} height={revealH} />
+        </clipPath>
+      </defs>
+      <g clipPath={`url(#${id})`}>
+        <g transform={`translate(0, ${offsetY.toFixed(2)})`}>{children}</g>
+      </g>
+    </g>
+  );
+};
+
+/**
+ * Medical-grade anatomical inner ear (semicircular canals, vestibule, oval/round windows,
+ * 2.5-turn snail-shell cochlea, and CN VIII nerve bundle) inspired by IconExperience M-Collection.
+ */
+export const AnatomicalCochlea: React.FC<{
+  id?: string;
+  x: number;
+  y: number;
+  scale?: number;
+  alertLevel?: number; // 0 (healthy green/teal) -> 1 (synergic red/amber)
+  pulsePhase?: number;
+}> = ({ id = 'cochlea-anat', x, y, scale = 1, alertLevel = 0, pulsePhase = 0 }) => {
+  const a = Math.max(0, Math.min(1, alertLevel));
+  // Smooth color interpolation from healthy clinical teal/green (#0F766E / #16A34A) -> warning amber -> toxic crimson (#DC2626)
+  const baseLight = a < 0.5 ? '#D1FAE5' : '#FEE2E2';
+  const baseMid = a < 0.45 ? '#34D399' : a < 0.75 ? '#F59E0B' : '#EF4444';
+  const baseDeep = a < 0.45 ? '#0F766E' : a < 0.75 ? '#B45309' : '#991B1B';
+  const outline = a < 0.45 ? '#064E3B' : '#7F1D1D';
+  const nerveFill = a < 0.45 ? '#FDE68A' : '#FCA5A5';
+  const grooveStroke = a < 0.45 ? '#065F46' : '#7F1D1D';
+
+  const pulseGlow = 0.14 + a * (0.18 + 0.12 * Math.sin(pulsePhase));
+
+  return (
+    <g transform={`translate(${x}, ${y}) scale(${scale})`}>
+      <defs>
+        <radialGradient id={`${id}-shell`} cx="45%" cy="38%" r="62%">
+          <stop offset="0%" stopColor={baseLight} />
+          <stop offset="52%" stopColor={baseMid} />
+          <stop offset="100%" stopColor={baseDeep} />
+        </radialGradient>
+        <linearGradient id={`${id}-canal`} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor={baseLight} />
+          <stop offset="55%" stopColor={baseMid} />
+          <stop offset="100%" stopColor={baseDeep} />
+        </linearGradient>
+        <linearGradient id={`${id}-nerve`} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor={nerveFill} />
+          <stop offset="100%" stopColor={baseDeep} />
+        </linearGradient>
+      </defs>
+
+      {/* Subtle clinical halo behind labyrinth */}
+      <circle cx="0" cy="0" r="96" fill={baseMid} opacity={pulseGlow} />
+      <circle cx="0" cy="0" r="96" fill="none" stroke={baseMid} strokeWidth="2.5" strokeOpacity={0.28 + a * 0.35} />
+
+      {/* 1. Vestibulocochlear Nerve Trunk (CN VIII) exiting lower-left/bottom */}
+      <g>
+        <path
+          d="M -22 30 C -36 52 -56 68 -80 80 L -64 94 C -38 78 -18 60 -2 38 Z"
+          fill={`url(#${id}-nerve)`}
+          stroke={outline}
+          strokeWidth="3"
+          strokeLinejoin="round"
+        />
+        <path d="M -20 40 C -36 58 -52 72 -72 84" fill="none" stroke={outline} strokeWidth="1.8" opacity="0.6" />
+        <path d="M -12 42 C -28 62 -44 76 -66 89" fill="none" stroke={outline} strokeWidth="1.8" opacity="0.6" />
+      </g>
+
+      {/* 2. Posterior Semicircular Canal (back loop) */}
+      <path
+        d="M -42 -16 C -76 -34 -94 4 -80 34 C -68 58 -38 52 -26 28"
+        fill="none"
+        stroke={outline}
+        strokeWidth="17"
+        strokeLinecap="round"
+      />
+      <path
+        d="M -42 -16 C -76 -34 -94 4 -80 34 C -68 58 -38 52 -26 28"
+        fill="none"
+        stroke={`url(#${id}-canal)`}
+        strokeWidth="11.5"
+        strokeLinecap="round"
+      />
+      <path
+        d="M -48 -18 C -72 -26 -84 2 -74 28"
+        fill="none"
+        stroke="#FFFFFF"
+        strokeWidth="2.6"
+        strokeLinecap="round"
+        opacity="0.55"
+      />
+
+      {/* 3. Superior (Anterior) Semicircular Canal (tall upper loop) */}
+      <path
+        d="M -16 -26 C -14 -72 -46 -94 -70 -74 C -90 -56 -72 -18 -46 -10"
+        fill="none"
+        stroke={outline}
+        strokeWidth="18"
+        strokeLinecap="round"
+      />
+      <path
+        d="M -16 -26 C -14 -72 -46 -94 -70 -74 C -90 -56 -72 -18 -46 -10"
+        fill="none"
+        stroke={`url(#${id}-canal)`}
+        strokeWidth="12.5"
+        strokeLinecap="round"
+      />
+      <path
+        d="M -22 -40 C -24 -70 -48 -84 -66 -68"
+        fill="none"
+        stroke="#FFFFFF"
+        strokeWidth="3"
+        strokeLinecap="round"
+        opacity="0.6"
+      />
+
+      {/* 4. Lateral (Horizontal) Semicircular Canal (mid-left loop) */}
+      <path
+        d="M -38 -2 C -68 -8 -74 18 -54 24 C -40 28 -26 20 -20 14"
+        fill="none"
+        stroke={outline}
+        strokeWidth="15"
+        strokeLinecap="round"
+      />
+      <path
+        d="M -38 -2 C -68 -8 -74 18 -54 24 C -40 28 -26 20 -20 14"
+        fill="none"
+        stroke={`url(#${id}-canal)`}
+        strokeWidth="9.5"
+        strokeLinecap="round"
+      />
+
+      {/* 5. Ampullae + Central Vestibule Chamber */}
+      <path
+        d="M -52 -16 C -54 -34 -24 -38 -8 -24 C 6 -12 8 24 -8 34 C -26 44 -52 24 -52 -16 Z"
+        fill={`url(#${id}-shell)`}
+        stroke={outline}
+        strokeWidth="3.2"
+        strokeLinejoin="round"
+      />
+      {/* Oval & Round Windows on Vestibule */}
+      <ellipse cx="-26" cy="-8" rx="9" ry="6" transform="rotate(-18, -26, -8)" fill="#FFFFFF" fillOpacity="0.82" stroke={outline} strokeWidth="2.2" />
+      <circle cx="-20" cy="14" r="5.5" fill={baseDeep} stroke="#FFFFFF" strokeWidth="1.8" opacity="0.88" />
+
+      {/* 6. Snail-Shell Cochlea Body (2.5-turn volumetric spiral shell) */}
+      <path
+        d="M -6 -22 C 26 -54 88 -40 92 14 C 95 62 56 88 12 80 C -14 75 -20 48 -10 30 C 2 10 22 4 32 10"
+        fill={`url(#${id}-shell)`}
+        stroke={outline}
+        strokeWidth="3.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+
+      {/* Inner Volumetric Cochlear Spiral Turns (Scala Vestibuli / Media / Tympani ridges) */}
+      <path
+        d="M -2 -10 C 22 -36 72 -26 74 14 C 76 48 48 68 18 62 C -2 58 -6 36 8 22 C 20 10 42 10 48 22 C 53 33 43 46 30 43 C 20 41 18 30 26 24 C 32 19 39 22 38 28"
+        fill="none"
+        stroke={grooveStroke}
+        strokeWidth="4.2"
+        strokeLinecap="round"
+      />
+
+      {/* Specular Specular Highlights along the Spiral Tube Ridge */}
+      <path
+        d="M 10 -28 C 36 -40 68 -24 76 4"
+        fill="none"
+        stroke="#FFFFFF"
+        strokeWidth="4.5"
+        strokeLinecap="round"
+        opacity="0.65"
+      />
+      <path
+        d="M 12 6 C 30 -6 56 2 58 22"
+        fill="none"
+        stroke="#FFFFFF"
+        strokeWidth="3.2"
+        strokeLinecap="round"
+        opacity="0.55"
+      />
+      <path
+        d="M 64 46 C 48 66 24 72 8 64"
+        fill="none"
+        stroke="#FFFFFF"
+        strokeWidth="2.6"
+        strokeLinecap="round"
+        opacity="0.38"
+      />
+
+      {/* Helicotrema / Apex Focal Point */}
+      <circle cx="32" cy="28" r="5" fill={a > 0.4 ? '#FEF08A' : '#FFFFFF'} stroke={outline} strokeWidth="2" />
+
+      {/* Synergic Ototoxic Shockwave Ring on High Alert */}
+      {a > 0.35 && (
+        <circle
+          cx="34"
+          cy="18"
+          r={24 + ((pulsePhase * 12) % 44)}
+          fill="none"
+          stroke="#DC2626"
+          strokeWidth="3"
+          opacity={Math.max(0, 1 - ((pulsePhase * 12) % 44) / 44) * a * 0.75}
+        />
+      )}
     </g>
   );
 };
@@ -208,7 +498,6 @@ export const ReelFrameChrome: React.FC<ReelFrameChromeProps> = ({
   progress,
   voiceEnergy = 0,
   activeCue = null,
-  cueProgress = 0,
   hasVoiceSync = false,
   timeSec = 0,
   children,
@@ -216,9 +505,6 @@ export const ReelFrameChrome: React.FC<ReelFrameChromeProps> = ({
   const numStr = String(reelNumber).padStart(2, '0');
   const patternId = `engGrid-${reelNumber}`;
   const cueColor = activeCue?.accentHex || accentHex;
-  const cueIn = activeCue
-    ? Math.min(1, cueProgress * 5, (1 - cueProgress) * 5 + 0.35)
-    : 0.72;
   const barExtra = hasVoiceSync ? voiceEnergy * 6 : 0;
   const gridDrift = (timeSec * 6) % 48;
 
@@ -297,65 +583,6 @@ export const ReelFrameChrome: React.FC<ReelFrameChromeProps> = ({
         {categoryLabel}
       </text>
 
-      {/* Real-time Voice Coupling Strip (sits cleanly in y:198..242 above scene eyebrow) */}
-      {hasVoiceSync && (
-        <g opacity={cueIn}>
-          <rect
-            x="64"
-            y="198"
-            width="952"
-            height="44"
-            rx="10"
-            fill="#FFFFFF"
-            stroke={activeCue ? cueColor : '#E5E7EB'}
-            strokeWidth={activeCue ? '2' : '1.5'}
-          />
-          <rect x="64" y="198" width="8" height="44" rx="4" fill={cueColor} />
-
-          {/* Audio-reactive equalizer bars driven by actual WAV PCM RMS */}
-          {[0, 1, 2, 3, 4, 5, 6].map((idx) => {
-            const mod = 0.45 + 0.55 * Math.abs(Math.sin(timeSec * 14 + idx * 1.1));
-            const h = Math.max(6, Math.min(26, 6 + voiceEnergy * 22 * mod));
-            return (
-              <rect
-                key={idx}
-                x={92 + idx * 10}
-                y={220 - h / 2}
-                width="5"
-                height={h}
-                rx="2.5"
-                fill={cueColor}
-              />
-            );
-          })}
-
-          <text
-            x="178"
-            y="227"
-            fontFamily="JetBrains Mono, monospace"
-            fontSize="19"
-            fontWeight="700"
-            fill={activeCue ? cueColor : '#6B7280'}
-          >
-            {activeCue ? activeCue.visualBadge.toUpperCase() : 'LOCUCIÓN SINCRONIZADA'}
-          </text>
-
-          {activeCue?.spokenPhrase && (
-            <text
-              x="994"
-              y="227"
-              textAnchor="end"
-              fontFamily="Plus Jakarta Sans, system-ui, sans-serif"
-              fontSize="19"
-              fontWeight="600"
-              fill="#374151"
-            >
-              “{activeCue.spokenPhrase.slice(0, 44)}{activeCue.spokenPhrase.length > 44 ? '…' : ''}”
-            </text>
-          )}
-        </g>
-      )}
-
       {/* Bottom Navy CTA Footer Band (y: 1668 .. 1920) */}
       <rect x="0" y="1668" width="1080" height="252" fill="#0A1F44" />
       <rect x="0" y="1668" width="1080" height="5" fill="#16A34A" />
@@ -395,7 +622,7 @@ export const ReelFrameChrome: React.FC<ReelFrameChromeProps> = ({
         x="182"
         y="1862"
         fontFamily="JetBrains Mono, monospace"
-        fontSize="20"
+        fontSize="18.5"
         fontWeight="500"
         fill="#86EFAC"
       >
