@@ -1,0 +1,6 @@
+{
+  "name": "Ruido y Ototóxicos — Consultoría SSO",
+  "description": "Animación SVG promocional de producto (16:9) para la plataforma Ruido y Ototóxicos de Consultoría SSO (oto.consultoria-sso.cl).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

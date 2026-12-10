@@ -1,0 +1,396 @@
+import 'dotenv/config';
+import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = 3000;
+
+const ALLOWED_VOICES = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']);
+
+// Standard client for Gemini 4 Hydrogen multimodal audio+script choreography alignment
+const ai = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  httpOptions: {
+    headers: {
+      'User-Agent': 'aistudio-build',
+    },
+  },
+});
+
+// Dedicated v1beta client for Gemini 3.8 TTS speechMetadata & speechConfig
+const ttsAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  apiVersion: 'v1beta',
+  httpOptions: {
+    headers: {
+      'User-Agent': 'aistudio-build',
+    },
+  },
+});
+
+interface StoryboardBeatInput {
+  id: string;
+  sceneSec: number;
+  label: string;
+  hint: string;
+}
+
+interface VoiceCueOutput {
+  startSec: number;
+  endSec: number;
+  spokenPhrase: string;
+  visualBadge: string;
+  accentHex: string;
+  emphasis: 'pulse' | 'alert' | 'pop';
+}
+
+interface VoiceChoreographyOutput {
+  beatTimingsSec: [number, number, number, number];
+  cues: VoiceCueOutput[];
+  voiceEnvelope: number[];
+  biasSummary: string;
+}
+
+interface CachedTtsPayload {
+  audioBase64: string;
+  mimeType: string;
+  durationSec: number;
+  choreography: VoiceChoreographyOutput;
+}
+
+const ttsCache = new Map<string, CachedTtsPayload>();
+
+function extractWavMetrics(wavBuffer: Buffer): { durationSec: number; voiceEnvelope: number[] } {
+  const byteRate = wavBuffer.length >= 32 ? wavBuffer.readUInt32LE(28) : 48000;
+  let dataStart = 44;
+  let dataSize = Math.max(0, wavBuffer.length - 44);
+
+  let offset = 12;
+  while (offset + 8 <= wavBuffer.length) {
+    const id = wavBuffer.toString('ascii', offset, offset + 4);
+    const chunkSize = wavBuffer.readUInt32LE(offset + 4);
+    if (id === 'data') {
+      dataStart = offset + 8;
+      dataSize = Math.min(chunkSize, wavBuffer.length - dataStart);
+      break;
+    }
+    offset += 8 + chunkSize + (chunkSize % 2);
+  }
+
+  const safeByteRate = byteRate > 0 ? byteRate : 48000;
+  const durationSec = Math.max(1, Number((dataSize / safeByteRate).toFixed(2)));
+
+  // Extract 48 RMS buckets from 16-bit signed LE PCM samples for real-time audio reactivity
+  const bucketCount = 48;
+  const totalSamples = Math.floor(dataSize / 2);
+  const samplesPerBucket = Math.max(1, Math.floor(totalSamples / bucketCount));
+  const rawRms: number[] = [];
+
+  for (let b = 0; b < bucketCount; b++) {
+    const startSample = b * samplesPerBucket;
+    const endSample = b === bucketCount - 1 ? totalSamples : Math.min(totalSamples, startSample + samplesPerBucket);
+    let sumSq = 0;
+    let count = 0;
+    for (let s = startSample; s < endSample; s++) {
+      const byteIdx = dataStart + s * 2;
+      if (byteIdx + 1 >= wavBuffer.length) break;
+      const sample = wavBuffer.readInt16LE(byteIdx) / 32768;
+      sumSq += sample * sample;
+      count++;
+    }
+    rawRms.push(count > 0 ? Math.sqrt(sumSq / count) : 0);
+  }
+
+  const maxRms = Math.max(0.05, ...rawRms);
+  const voiceEnvelope = rawRms.map((v) => Number(Math.min(1, v / maxRms).toFixed(3)));
+
+  return { durationSec, voiceEnvelope };
+}
+
+function sanitizeChoreography(
+  raw: Record<string, unknown>,
+  durationSec: number,
+  voiceEnvelope: number[]
+): VoiceChoreographyOutput {
+  const rawBeats = Array.isArray(raw.beatTimingsSec) ? raw.beatTimingsSec : [];
+  const defaults = [0.06, 0.32, 0.62, 0.84].map((f) => Number((f * durationSec).toFixed(2)));
+  const beats: [number, number, number, number] = [
+    typeof rawBeats[0] === 'number' && Number.isFinite(rawBeats[0]) ? rawBeats[0] : defaults[0],
+    typeof rawBeats[1] === 'number' && Number.isFinite(rawBeats[1]) ? rawBeats[1] : defaults[1],
+    typeof rawBeats[2] === 'number' && Number.isFinite(rawBeats[2]) ? rawBeats[2] : defaults[2],
+    typeof rawBeats[3] === 'number' && Number.isFinite(rawBeats[3]) ? rawBeats[3] : defaults[3],
+  ];
+
+  // Clamp & keep strictly monotonic inside (0.1, durationSec - 0.15)
+  const maxBeat = Math.max(1.2, durationSec - 0.15);
+  beats[0] = Number(Math.max(0.1, Math.min(maxBeat - 0.9, beats[0])).toFixed(2));
+  for (let i = 1; i < 4; i++) {
+    const minNext = beats[i - 1] + 0.25;
+    const maxNext = maxBeat - (3 - i) * 0.25;
+    beats[i] = Number(Math.max(minNext, Math.min(maxNext, beats[i])).toFixed(2));
+  }
+
+  const allowedColors = new Set(['#DC2626', '#D97706', '#0A1F44', '#16A34A']);
+  const allowedEmphasis = new Set(['pulse', 'alert', 'pop']);
+  const rawCues = Array.isArray(raw.cues) ? raw.cues : [];
+
+  const cues: VoiceCueOutput[] = rawCues
+    .slice(0, 5)
+    .map((item) => {
+      const c = (item ?? {}) as Record<string, unknown>;
+      const start = typeof c.startSec === 'number' && Number.isFinite(c.startSec)
+        ? Math.max(0, Math.min(durationSec - 0.4, c.startSec))
+        : 0;
+      const end = typeof c.endSec === 'number' && Number.isFinite(c.endSec)
+        ? Math.max(start + 0.4, Math.min(durationSec, c.endSec))
+        : Math.min(durationSec, start + 1.8);
+      const hex = typeof c.accentHex === 'string' && allowedColors.has(c.accentHex)
+        ? c.accentHex
+        : '#0A1F44';
+      const emphasis = typeof c.emphasis === 'string' && allowedEmphasis.has(c.emphasis)
+        ? (c.emphasis as 'pulse' | 'alert' | 'pop')
+        : 'pulse';
+      return {
+        startSec: Number(start.toFixed(2)),
+        endSec: Number(end.toFixed(2)),
+        spokenPhrase: String(c.spokenPhrase ?? '').slice(0, 72),
+        visualBadge: String(c.visualBadge ?? '').slice(0, 38),
+        accentHex: hex,
+        emphasis,
+      };
+    })
+    .filter((c) => c.visualBadge.length > 0)
+    .sort((a, b) => a.startSec - b.startSec);
+
+  return {
+    beatTimingsSec: beats,
+    cues,
+    voiceEnvelope,
+    biasSummary: typeof raw.biasSummary === 'string' ? raw.biasSummary.slice(0, 140) : '',
+  };
+}
+
+async function generateAudioChoreography(params: {
+  base64Audio: string;
+  durationSec: number;
+  voiceEnvelope: number[];
+  script: string;
+  reelTitle: string;
+  storyboardBeats: StoryboardBeatInput[];
+}): Promise<VoiceChoreographyOutput> {
+  const beatsDesc = params.storyboardBeats
+    .map((b, idx) => `Beat ${idx + 1} (${b.label}): ${b.hint}`)
+    .join('\n');
+
+  const prompt = `Analiza este audio real en español (duración total exacta: ${params.durationSec} segundos) junto al guion usado como bias para acoplar en tiempo real una animación vertical de prevención de riesgos laborales (Consultoría SSO Chile).
+
+Cápsula: "${params.reelTitle}"
+Guion (bias): "${params.script}"
+
+Hitos visuales de la animación (deben ocurrir en orden cronológico):
+${beatsDesc}
+
+Instrucciones estrictas:
+1. Escucha el audio y devuelve exactamente 4 timestamps reales en segundos ("beatTimingsSec") donde la voz entra o enfatiza cada uno de los 4 hitos visuales en orden creciente entre 0.1 y ${(params.durationSec - 0.15).toFixed(2)} segundos.
+2. Genera entre 3 y 5 momentos de acoplamiento en vivo ("cues") que acompañen las frases clave del locutor en tiempo real:
+   - "startSec" y "endSec": ventana exacta en segundos mientras el locutor pronuncia esa frase.
+   - "spokenPhrase": fragmento breve del guion que suena en ese momento.
+   - "visualBadge": rótulo visual corto de 2 a 5 palabras en español para mostrar acoplado al relato (ej. "100 dB(A) sin fono", "q = 3 dB en Chile", "99% uso ≠ protección", "¡No te lo saques más!").
+   - "accentHex": elige uno de "#DC2626" (alerta/peligro), "#D97706" (precaución/químico), "#0A1F44" (técnico/norma) o "#16A34A" (protección/solución).
+   - "emphasis": "alert", "pop" o "pulse".
+3. "biasSummary": 1 frase breve explicando cómo quedó acoplada la animación al ritmo del guion.`;
+
+  const response = await ai.models.generateContent({
+    model: 'gemini-4-hydrogen',
+    contents: {
+      parts: [
+        {
+          inlineData: {
+            mimeType: 'audio/wav',
+            data: params.base64Audio,
+          },
+        },
+        { text: prompt },
+      ],
+    },
+    config: {
+      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          beatTimingsSec: {
+            type: Type.ARRAY,
+            items: { type: Type.NUMBER },
+            description: '4 increasing timestamps in seconds aligning each storyboard beat to the spoken audio.',
+          },
+          cues: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                startSec: { type: Type.NUMBER },
+                endSec: { type: Type.NUMBER },
+                spokenPhrase: { type: Type.STRING },
+                visualBadge: { type: Type.STRING },
+                accentHex: { type: Type.STRING },
+                emphasis: { type: Type.STRING },
+              },
+              required: ['startSec', 'endSec', 'spokenPhrase', 'visualBadge', 'accentHex', 'emphasis'],
+            },
+          },
+          biasSummary: { type: Type.STRING },
+        },
+        required: ['beatTimingsSec', 'cues', 'biasSummary'],
+      },
+    },
+  });
+
+  const parsed = JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
+  return sanitizeChoreography(parsed, params.durationSec, params.voiceEnvelope);
+}
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({ limit: '1mb' }));
+
+  app.post('/api/tts', async (req, res) => {
+    try {
+      if (!process.env.GEMINI_API_KEY) {
+        return res.status(500).json({
+          error: 'GEMINI_API_KEY no está configurada en el servidor (Settings > Secrets).',
+        });
+      }
+
+      const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+      const rawVoice = typeof req.body?.voiceName === 'string' ? req.body.voiceName : 'Puck';
+      const rawStyle =
+        typeof req.body?.style === 'string' && req.body.style.trim()
+          ? req.body.style.trim()
+          : 'Locutor chileno joven de TikTok, tono liviano, cercano y natural, ritmo ágil.';
+      const reelTitle =
+        typeof req.body?.reelTitle === 'string' && req.body.reelTitle.trim()
+          ? req.body.reelTitle.trim()
+          : 'Cápsula SSO';
+      const rawBeats = Array.isArray(req.body?.storyboardBeats) ? req.body.storyboardBeats : [];
+      const storyboardBeats: StoryboardBeatInput[] =
+        rawBeats.length === 4
+          ? rawBeats.map((b: Record<string, unknown>, idx: number) => ({
+              id: String(b?.id ?? `b${idx + 1}`),
+              sceneSec: Number(b?.sceneSec ?? idx * 3 + 0.5),
+              label: String(b?.label ?? `Hito ${idx + 1}`),
+              hint: String(b?.hint ?? `Hito visual ${idx + 1}`),
+            }))
+          : [
+              { id: 'b1', sceneSec: 0.5, label: 'Apertura', hint: 'Inicio del mensaje principal' },
+              { id: 'b2', sceneSec: 3.0, label: 'Desarrollo', hint: 'Concepto técnico central' },
+              { id: 'b3', sceneSec: 6.0, label: 'Evidencia', hint: 'Dato comparativo o gráfico' },
+              { id: 'b4', sceneSec: 8.5, label: 'Cierre', hint: 'Remate final y llamado a la acción' },
+            ];
+
+      if (!rawText) {
+        return res.status(400).json({ error: 'El guion de locución no puede estar vacío.' });
+      }
+      if (rawText.length > 900) {
+        return res.status(400).json({ error: 'El guion excede el máximo de 900 caracteres.' });
+      }
+
+      const voiceName = ALLOWED_VOICES.has(rawVoice) ? rawVoice : 'Puck';
+      const beatsKey = storyboardBeats.map((b) => b.label).join('|');
+      const cacheKey = `${voiceName}::${rawStyle}::${beatsKey}::${rawText}`;
+      const cached = ttsCache.get(cacheKey);
+      if (cached) {
+        return res.json({ ...cached, cached: true });
+      }
+
+      const response = await ttsAi.models.generateContent({
+        model: 'gemini-3.8-flash-lite-tts',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: rawText,
+                speechMetadata: {
+                  style: rawStyle,
+                },
+              },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName },
+            },
+          },
+        },
+      });
+
+      const base64Audio =
+        response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+
+      if (!base64Audio) {
+        return res.status(502).json({
+          error: 'El modelo TTS no devolvió datos de audio.',
+        });
+      }
+
+      const wavBuffer = Buffer.from(base64Audio, 'base64');
+      const { durationSec, voiceEnvelope } = extractWavMetrics(wavBuffer);
+
+      const choreography = await generateAudioChoreography({
+        base64Audio,
+        durationSec,
+        voiceEnvelope,
+        script: rawText,
+        reelTitle,
+        storyboardBeats,
+      });
+
+      const payload: CachedTtsPayload = {
+        audioBase64: base64Audio,
+        mimeType: 'audio/wav',
+        durationSec,
+        choreography,
+      };
+
+      if (ttsCache.size >= 60) {
+        const firstKey = ttsCache.keys().next().value;
+        if (firstKey) ttsCache.delete(firstKey);
+      }
+      ttsCache.set(cacheKey, payload);
+
+      return res.json({ ...payload, cached: false });
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : 'Error inesperado al generar la locución.';
+      console.error('[TTS Error]', err);
+      return res.status(500).json({ error: message });
+    }
+  });
+
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Ototox Reels Studio server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();

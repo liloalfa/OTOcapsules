@@ -1,0 +1,199 @@
+1. Paleta de colores exacta
+Tema principal y arquitectura de superficies
+El sistema es mixto (modo claro por defecto + modo oscuro conmutado mediante html.dark), controlado por @custom-variant dark (&:where(.dark, .dark *)); y persistido en localStorage bajo la clave 'ototox-theme'.
+Token / Elemento	Modo Claro (Default)	Modo Oscuro (html.dark)
+Fondo principal (--surface)	#F9FAFB (rgb(249, 250, 251) / bg-[#F9FAFB])	#020617 (rgb(2, 6, 23) / dark:bg-slate-950)
+Fondo tarjetas / acordeones / footer	#FFFFFF (bg-white), cabecera sticky bg-white/95	#0F172A (dark:bg-slate-900), cabecera dark:bg-slate-900/95
+Sub-superficies / wells / inputs	#F9FAFB, #F3F4F6 (subheader bg-[#F3F4F6]/80, tabs inactivos), #F8FAFC (visor Ruta Educativa)	#1E293B (dark:bg-slate-800), dark:bg-slate-900/70, dark:bg-slate-950/60
+Bordes principales (--border)	#E5E7EB (rgb(229, 231, 235)), inputs #D1D5DB, hover #9CA3AF	#1E293B (dark:border-slate-800), #334155 (dark:border-slate-700), dark:border-slate-600
+Texto principal (--ink)	#111827 (rgb(17, 24, 39)), cuerpo #374151, #1F2937, #4B5563	#F1F5F9 (rgb(241, 245, 249) / dark:text-slate-100), dark:text-slate-200, dark:text-slate-300
+Texto secundario (--muted)	#6B7280 (rgb(107, 114, 128))	#94A3B8 (rgb(148, 163, 184) / dark:text-slate-400)
+Acento marca primario (Navy)	#0A1F44 (--primary / --color-sso-primary, hover #122E63)	#0284C7 / #0EA5E9 (dark:bg-sky-600, hover sky-500) en botones; #7DD3FC (dark:text-sky-300) en títulos/acento
+Acento marca secundario (Verde OTO)	#16A34A (--accent / --color-sso-accent, hover #15803D)	#16A34A / #059669 (dark:bg-emerald-600), texto #34D399 (dark:text-emerald-400)
+Colores semánticos por estado de riesgo, alerta y módulo
+Bajo criterio / Seguro / Óptimo / Cumplimiento RFI-PATT / Química Verde (success):
+Punto/barra/borde izquierdo: #16A34A (--color-band-low, dark:border-l-emerald-500)
+Texto: #15803D / #166534 / #16A34A (dark:text-emerald-300 / dark:text-emerald-400)
+Fondo tarjeta/banner/audio: bg-emerald-50 (#ECFDF5), #F0FDF4, #F3FBF6 (tarjeta Audio Briefing), #DCFCE7 (badges), bg-emerald-50/20 (dark:bg-emerald-950/35 / /10)
+Borde: #BBF7D0, #86EFAC, border-emerald-300 (dark:border-emerald-800)
+Nivel de Acción / Precaución / Sinergia activa / Cóclea (warning: %DRD ≥ 50%, NPSeq 82–84.9 dB(A), LpeakC 130–134.9 dB(C)peak, ≥50% LPP):
+Punto/barra/borde izquierdo: #D97706 (--color-band-action, CSS root --band-action: #F59E0B, dark:border-l-amber-500)
+Texto: #B45309 / #78350F / #92400E (dark:text-amber-300 / dark:text-amber-200)
+Fondo: bg-amber-50, #FFFBEB, bg-amber-100 (dark:bg-amber-950/40 / /35)
+Borde: #FDE68A, #FCD34D, border-amber-300 (dark:border-amber-800)
+Crítico Impulsivo / Descubrimientos Médicos / Sinergia BD (orange: LpeakC 135–139.9 dB(C)peak, ≥50% LPP + Ototóxico):
+Punto/barra: #EA580C (dark:border-l-orange-500)
+Texto: #C2410C (dark:text-orange-300)
+Fondo: bg-orange-50/30, bg-orange-100 (dark:bg-orange-950/40)
+Borde: border-orange-300 (dark:border-orange-800)
+Sobreexposición Legal / Techo D.S. 594 / Alto Riesgo Sinérgico / Fuera de rango L'A (danger: %DRD ≥ 100%, NPSeq ≥ 85 dB(A), LpeakC ≥ 140 dB(C)peak, ≥100% LPP, L'A < 60 o > 80 dB(A)):
+Punto/barra/borde izquierdo: #DC2626 (--band-excess, dark:border-l-red-500)
+Texto: #B91C1C / #991B1B / #DC2626 (dark:text-red-300 / dark:text-rose-200)
+Fondo: bg-red-50, #FEF2F2, bg-red-100 (dark:bg-red-950/40 / /70)
+Borde: #FECACA, border-red-300, border-red-500 (dark:border-red-800 / dark:border-rose-800)
+Informativo / Vía Central (BD Ototóxicos) / Estándares Internacionales (info):
+Barra izquierda: #0A1F44 (dark:border-l-sky-400) o border-l-sky-600 (card Vía Central)
+Fondo / Borde: #EFF6FF / border-sky-200 / #BFDBFE (dark:bg-sky-950/30 / dark:border-sky-800), texto #1E3A8A / #0A1F44 (dark:text-sky-200 / dark:text-sky-300)
+2. Tipografía e identidad gráfica
+Familias tipográficas y carga
+Sans (Display + Cuerpo — --font-sans): "Plus Jakarta Sans", system-ui, -apple-system, sans-serif
+Dónde se carga y pesos:
+Autohospedada en /public/assets/fonts-app.css (referenciada en index.html como /assets/fonts-app.css?v=2) como fuente variable .woff2 (/assets/fonts/plus-jakarta-sans-var-*.woff2) con rango de pesos 200 800 (font-display: swap).
+Respaldo vía Google Fonts en index.html: Plus Jakarta Sans:wght@400;500;600;700.
+Monospace y datos numéricos (--font-mono / .tabular-nums-data): "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace
+Dónde se carga y pesos: Google Fonts en index.html (JetBrains Mono:wght@400;500;600;700), y asignada a --font-mono en src/index.css y public/assets/fonts-app.css. La clase .tabular-nums-data fuerza font-family: var(--font-mono); font-variant-numeric: tabular-nums;.
+Pesos usados en UI: font-normal (400), font-medium (500), font-semibold (600), font-bold (700).
+Logotipo e isotipo de Consultoría SSO / OTO
+En el TopBar.tsx, el bloque de marca une 3 piezas en línea (inline-flex items-center gap-2):
+Isotipo Consultoría SSO (.consultoria-logo-mark, tamaño w-8 h-10): utiliza CSS mask-image: url('/assets/aistudio/CONSULTORIA_250x250_60888a54.svg') coloreado sólidamente en #0A1F44 (claro) o #F1F5F9 (oscuro). Ese archivo (viewBox="0.00 0.00 250.00 250.00", trazado vectorial blanco de 558 líneas) dibuja un marco rectangular vertical con una insignia circular superior concéntrica (ondas/motivo acústico) sobre las letras apiladas CONSULTORIA y SSO en grande.
+Wordmark en texto: Consultoría SSO (text-base sm:text-lg font-bold tracking-tight).
+Emblema circular OTO: círculo verde sólido #16A34A (w-6 h-6 rounded-full en TopBar, w-5 h-5 en el subheader) con el texto blanco OTO en font-mono font-bold. Su versión SVG autónoma exacta en /public/assets/favicon-oto.svg es:
+Svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="OTO Consultoría SSO">
+  <title>OTO — Consultoría SSO</title>
+  <circle cx="32" cy="32" r="31.0" fill="#16A34A"/>
+  <g fill="#FFFFFF">
+    <path d="M300 -10Q190 -10 125.0 52.0Q60 114 60 220V510Q60 617 125.0 678.5Q190 740 300 740Q410 740 475.0 678.5Q540 617 540 510V220Q540 114 475.0 52.0Q410 -10 300 -10ZM300 120Q390 120 390 210V520Q390 610 300 610Q210 610 210 520V210Q210 120 300 120Z" transform="translate(6.821 43.346) scale(0.02798 -0.03108)"/>
+    <path d="M225 0V595H40V730H560V595H375V0Z" transform="translate(23.607 43.346) scale(0.02798 -0.03108)"/>
+    <path d="M300 -10Q190 -10 125.0 52.0Q60 114 60 220V510Q60 617 125.0 678.5Q190 740 300 740Q410 740 475.0 678.5Q540 617 540 510V220Q540 114 475.0 52.0Q410 -10 300 -10ZM300 120Q390 120 390 210V520Q390 610 300 610Q210 610 210 520V210Q210 120 300 120Z" transform="translate(40.393 43.346) scale(0.02798 -0.03108)"/>
+  </g>
+</svg>
+Estilo de bordes, radios y sombras
+Estética: Diseño plano técnico (flat crisp engineering), bordes definidos de 1px (border) combinados con acento lateral izquierdo de 4px (border-l-4) en AccordionModule y tarjetas KPI. No usa glassmorphism en tarjetas (solo backdrop-blur-sm en la barra superior fija TopBar y backdrop-blur-xs en el overlay del modal de Índice Preventivo).
+Radios: rounded-lg (8px) en acordeones, tarjetas KPI, botones primarios y modales; rounded-md (6px) en sub-cajas, inputs, botones secundarios y filas; rounded-xl (12px) en la barra de pestañas de Selección EPA; rounded-full en el emblema OTO, puntos indicadores de estado y marcadores anatómicos numerados.
+Sombras y micro-interacciones: hover:shadow-sm en acordeones; hover:-translate-y-0.5 hover:shadow-md en tarjetas KPI clickeables; shadow-xl en modales.
+3. Mapa completo de módulos y vistas reales
+La aplicación (max-w-[1360px]) posee 7 pestañas principales en el TopBar (y navegación horizontal móvil), más un catálogo estático SEO en /seo/:
+Calculadora de Dosis (?tab=calculadora)
+Cabecera y controles globales: Botón Borrar datos, selector Cargar ejemplo de rubro... (7 casos), botón PDF oficial ISP (Res. Ex. E5921/25), Exportar memoria (.txt) e Imprimir informe.
+5 módulos en acordeón (diseño en 12 columnas en escritorio):
+1. Configuración de Jornada y Criterios Base: inputs de jornada, pausas y cálculo Te,potencial.
+2. Estimación por Áreas / Tareas (Sonometría): tabla editable multi-zona (Área/Puesto, NPSeq [dB(A)], Te [h], Tp [h], % Dosis, botón añadir/eliminar fila) + LpeakC [dB(C)peak] y enlace a dosimetría.
+3. Proyección desde Dosimetría Individual: cálculo acoplado bidireccional NPSeq ↔ Dmedida [%], Tm [h], Te declarado y LpeakC.
+4. Agentes Ototóxicos y Riesgo Sinérgico: interruptor SÍ/NO, selector de las 68 sustancias (OTOTOXIC_SUBSTANCES), ingreso de concentración (ppm / mg/m³), sub-acordeón Corrección D.S. 594 Párrafo II (Art. 59–64) (horas/día, semana >45 a 48 h, altitud msnm y presión mmHg), ficha comparativa rápida y bloque de regla -3 dB.
+Dashboard Resumen de Exposición (5 tarjetas) (colapsable antes del Mód. 5): 5 KPI cards (Dosis Diaria de Ruido, NPSeq Global / Proyectado, Potencial Exposición (5.1), Sinergia & Vigilancia OAL, Ruido Impulsivo (LpeakC)).
+5. Dictamen Técnico y Prescripciones PREXOR v4: banner de veredicto + botón modal Índice preventivo + 2 sub-acordeones (Alertas Críticas, Ruido Impulsivo y Absorción Dérmica vs. EPA y Prescripciones Técnicas, Ruido Impulsivo, Piel y Química Verde).
+Selección EPA (?tab=seleccion-epa)
+2 sub-vistas:
+Calculadora EPA: 4 tarjetas KPI clickeables de filtro cruzado (Modelos catálogo: 70, Ficha calculable: 70 / 51 octava, RFI ISP: 61 / 30 casco, PATT ACHS: 22 / 9 enlazados), restauración desde localStorage, botón Registrar modelo EPA (abre modal con opción de envío a contacto@consultoria-sso.cl), botón contextual Importar NPSeq desde la Calculadora de Dosis, filas multi-puesto (NPSeq dB(A) y NPSeq dB(C)), acordeón opcional Espectro por bandas de octava (63 Hz – 8000 Hz), atajos/filtros por tipo de protector (Solo casco, Solo arnés/orejeras, Solo tapones, Todos), checkbox Exigir cumplimiento normativo chileno vigente (70 modelos verificados), botones Exportar CSV / Exportar memoria (.txt) y tabla de resultados con detalle desplegable y gráfico SVG Curva de atenuación por banda de octava (ISO 4869-2) (atenuación media vs APV 84%).
+Catálogo (70): sub-pestañas de Modelos (buscador por modelo/marca/RFI/PATT, filtro por tipo, filtro normativo, filtro por ciudad de comercializador y SNR mínimo, más modal Añadir comercializador de EPA y botón de búsqueda en Google con modal fallback) y Certificados PATT Lab. ACHS (22 certificados).
+Ruta Educativa (?tab=ruta-educativa)
+Cabecera: botón PDF oficial ISP (Nota Técnica Ototóxicos), modal Atajos (?) (teclas 1–4, ?, Esc) y Expandir/Colapsar módulos.
+Reproductor permanente Audio Briefing Ototox · 26:10 min · EU-OSHA / ISP / INRS: audio HTML5 (Sustancias_qu_micas_que_causan_sordera_4728d769.m4a) + desplegable Temario del audio (4 bloques).
+Stepper de 4 pasos (1. Anatomía, 2. Invasores, 3. Efecto Bomba, 4. Terreno) y 4 módulos en acordeón:
+1. El Oído no es solo un Micrófono (2 vistas anatómicas: vista general y corte transversal del Órgano de Corti).
+2. Los Invasores Químicos (corte vascular coclear).
+3. El Efecto Sinergia (Efecto Bomba) (3 vistas celulares: estados de CCE, estereocilios y apoptosis/ROS).
+4. El Trabajador Industrial (vías de exposición y EPP en faena).
+Cada módulo incluye visor de imagen 16:9 con zoom (ZoomIn/ZoomOut/reset), marcadores circulares numerados clickeables (rojo = no visitado, verde = visitado, navy = activo) con ficha descriptiva y cita, más el módulo PropuestaFuenteModule al pie.
+BD Ototóxicos (?tab=bd-ototoxicos)
+5 tarjetas KPI de filtro cruzado clickeables: Sustancias totales (68), Cóclea · ataque coclear (46), Vía Central · nervio auditivo (21) (1 sustancia clasifica distinto en badge según catálogo), Con sinergia con ruido (50) y Farmacológicas (11).
+Acordeones:
+Búsqueda y Filtros de Sustancias: buscador textual (nombre, sinónimos, CAS, mecanismo, rubro), filtro por categoría (7 categorías), sitio blanco (Todas, Cóclea, Vía Central), sinergia con ruido y toggles (Solo lipofílico, Solo Anexo 7 PREXOR v4, Solo farmacológicas).
+Catálogo de Agentes Ototóxicos: tabla con encabezados con tooltip interactivo (CAS, D.S. 594 (Chile), ACGIH TLV (Ref. EE. UU.), Log Kow), badges y botón Evaluar en Calculadora / Ver ficha.
+Ficha Técnica de la sustancia activa con 4 sub-acordeones internos: Marco legal Chile (D.S. 594 + LTB Art. 113), Mecanismo biológico y barrera dérmica, Evidencia en estudios y Sustitución por Química Verde.
+PropuestaFuenteModule para proponer estudios o normativas.
+Evidencia y Fuentes (?tab=evidencia, sub-vistas ?ev=revision y ?ev=fuentes, con deep-link por sección ?sec=... y botones Copiar enlace)
+Evidencia y Citas (0–6):
+0. Contexto de co-exposición y cómo leer esta revisión
+1. Hitos de la investigación científica y epidemiológica (1.1, 1.2, 1.3)
+2A a 2I: 2A. Notación OTO de la ACGIH, 2B. Unión Europea: EU-OSHA, 2C. España: INSHT y OSALAN, 2D. INSST (España, 2022), 2E. Chile: el Protocolo PREXOR V4 (2025), PREXOR MINSAL (2013) y Nota Técnica ISP (con botones PDF de PREXOR 2013 y Nota Técnica ISP), 2F. Canadá: CSA Z1007-16, 2G. Australia: AS/NZS 1269.0 y Safe Work Australia, 2H. Suecia: notación «B» de Arbetsmiljöverket, 2I. Estados Unidos: Department of the Army
+3. Conclusiones para la gestión preventiva (3.1, 3.2, 3.3)
+4. Alcance de la revisión, terminología D.S. 594 y Referencias (21) (con bloque de autoría de Rodrigo Alfaro)
+5. Evidencias, Mitos y Marco Normativo de Protección Auditiva (EPA) (11 sub-módulos 01 a 11, incluyendo La Paradoja del Último Eslabón, Ilusión del NRR, Paradoja de los 2 Minutos, Trampa de la Sobreprotección, Punto Ciego de los EPA, Doble Protección, PREXOR v4, D.S. N° 44, Certificación RFI ISP y 16 referencias)
+6. Descubrimientos Médicos para la Actualización de Prestaciones (OAE, HFA 9–20 kHz, BAEP/ABR, Biomonitoreo ROS/MN/BEI y Referencias)
+Módulo final Sigue explorando · Secciones conectadas del libro de trabajo (nota: este subtítulo estático aún menciona 67 sustancias).
+Catálogo de Fuentes (27): trazabilidad de 27 fuentes (4 con 49 citas textuales literales por sustancia y 23 fuentes de consulta), filtros por trazabilidad (Todas (27), Con citas (4), Consulta (23)), tipo (Todos los tipos, Académica, Regulatoria, Revisión Sistemática), buscador y PropuestaFuenteModule.
+Rubros e Industrias (?tab=rubros)
+Grilla de 7 acordeones sectoriales con tone según rango de ruido/pico, botón directo Simular (carga el escenario completo en la Calculadora de Dosis), procesos críticos, botones clickeables por sustancia hacia BD Ototóxicos, controles de ingeniería y EPP y Química Verde.
+Atlas y Referencias (?tab=atlas)
+Filtros (Todo el Compendio, Normativa Chilena, Estándares Internacionales, Química Verde (AGREE)), buscador, botón Catálogo de 27 fuentes y citas, tarjetas acordeón del compendio normativo, tabla Matriz de Sustitución por Química Verde (Métricas AGREE / AGREEprep) y grilla Formulario Matemático y Criterios de Cálculo (PREXOR v4 / ISP NT) (6 tarjetas de ecuaciones).
+Rutas estáticas SEO en /public/seo/: /seo/indice/, /seo/normativa/, /seo/proteccion-auditiva-epa/, /seo/quimica-verde/, /seo/industrias/ (índice + 7 rubros) y /seo/sustancias/ (índice + 68 fichas).
+4. Datos técnicos, normativos y fórmulas visibles en la UI
+Normativas y referencias citadas textualmente
+Chile (exigibles / oficiales):
+PREXOR v4 (ISP Chile, 2025 — Res. Ex. E5921/25): Protocolo para la evaluación de la exposición a ruido en los puestos de trabajo (NPSREF = 85 dB(A) para 8 h, razón de cambio q = 3 dB, Criterio de Acción ruido continuo 82 dB(A) / 50% %DRD, Criterio de Acción ruido impulsivo 135 dB(C)peak, Punto 5.1 potencial de exposición, Anexo 7 de sustancias ototóxicas).
+Protocolo PREXOR 2013 (MINSAL — Norma Técnica N° 156, Decreto Exento N° 1052): citado textualmente en Capítulo 7.2, página 29, letra c: «c) Si el trabajador que se encuentra en nivel de seguimiento I presenta exposición actual a ototóxicos laborales (Anexo 12.5), debe pasar a nivel de seguimiento II.»
+D.S. N° 594/1999 (MINSAL): Arts. 57, 59–64 (corrección de LPP/LPT/LPA por jornada Fj y altura Fa), Art. 66, Art. 73 (NPSeq en dB(A) lento), Art. 81 (límite máximo instantáneo 140 dB(C)peak) y Art. 113 (LTB).
+Nota Técnica ISP (N. Gilbert Hernández, dic. 2017): Ototóxicos laborales, primera parte: solventes orgánicos.
+Otras normas chilenas citadas: Guía ISP para la Selección y Control de Protectores Auditivos (01-EPP Auditivos), Res. Ex. N° 45 ISP (etiquetado «I.S.P.» y registro RFI), D.S. N° 44 (enfoque de género/ergonomía antropométrica y pruebas FAES/PAR), D.S. N° 18/1982 (certificación EPP), D.S. N° 57, Ley N° 16.744 (OAL), NCh 1331 / NCh 1331/2 (PATT Lab. ACHS), NCh 2245 (HDS) y Protocolo Citostáticos MINSAL.
+Referencias internacionales (marcadas explícitamente como no oficiales ni exigibles legalmente en Chile):
+ACGIH TLVs & BEIs (2024 / 2025) y Notación OTO; CSA Z1007-16 Cláusulas 5.6 y 5.8 (regla -3 dB → 82 dB(A), válida legalmente en Canadá); ISO 4869-2; EN 374; EU-OSHA (2009); INSHT (2009) Apéndice 6 y INSST (2022, 2.ª ed.); OSALAN; IRSST Rapport R-604 (2009); Arbetsmiljöverket AFS 2023:14 (Suecia, notación «B»); AS/NZS 1269.0:2005 y Safe Work Australia (2024); U.S. Army (Fact Sheet 51-002-0903 y DA Pam 40-501); métricas AGREE / AGREEprep (Araya Soto, 2025).
+Inputs, fórmulas y outputs exactos
+Calculadora de Dosis de Ruido (TabCalculadora + ototox-engine.ts):
+Inputs: T_jornada [h], T_pausas [h]; por zona: Nombre, NPSeq [dB(A)], Te [h]; o en dosimetría: D_medida [%] ↔ NPSeq [dB(A)], Tm [h], Te_declarado [h]; más LpeakC [dB(C)peak].
+Fórmulas visibles:
+Te,potencial = T_jornada − T_pausas (Punto 5.1 PREXOR v4)
+Tp = 8 · 2^((85 − NPSeq) / 3)
+Di = Te / Tp y %DRD = Σ(Di) · 100
+NPSeq global = 10 · log10( Σ(Te · 10^(NPSeq/10)) / ΣTe )
+NPSeq (8h) = 85 + 3 · log2(DRD)
+Proyección dosimetría: %DRD = (D_medida · Te_declarado) / Tm
+Outputs / Estados de LpeakC: Normal (< 130), Preventivo (130–134.9), Acción PREXOR (≥ 135) y Techo D.S. 594 (≥ 140 dB(C)peak).
+Módulo Ototóxicos, Correcciones D.S. 594 y Sinergia (ototox-engine.ts):
+Inputs: Activación (SÍ/NO), sustancia de la BD (68), concentración medida + unidad (ppm o mg/m³), horas/día, checkbox > 45 a 48 h/sem, altitud (msnm) y presión (mmHg) opcional.
+Fórmulas D.S. 594 (Art. 62–64, redondeo reglamentario a 2 decimales):
+Fj: si h > 8 → (8/h) · ((24 − h)/16); si h = 8 y semana >45–48 h → Fj = 0.90; si no 1.00.
+Fa: si altitud > 1000 msnm → P / 760 (con P = 760 · (1 − 2.25577e-5 · altitud)^5.25588 o presión medida; aplica a mg/m³). LPT y LPA solo se corrigen por Fa.
+Factor de Sinergia e Índice Preventivo (outputs):
+Base 1.5; 2.0 si %DRD ≥ 50%; 2.4 si %DRD ≥ 100% o ratioLpp ≥ 0.5; +0.2 adicional si lipofilicoAlto && notacionPiel (máx. 2.60).
+Índice Preventivo = (DRD) × factor × (0.7 + 0.3 × chemWeight) (con chemWeight = max(0.5, ratioLpp) o 0.75 sin medición; si no hay ototóxico activo equivale a DRD).
+Rangos mostrados en modal: < 0.50 (Riesgo Sinérgico Bajo / Latente), 0.50 – 0.99 (Alerta Preventiva Sinérgica), 1.00 – 1.99 (Sobreexposición Sinérgica Confirmada) y ≥ 2.00 (Riesgo Crítico de Daño Auditivo Acelerado).
+Ejemplos reales de sustancias en la BD (68 total):
+Tolueno (CAS 108-88-3): D.S. 594 80 ppm (300 mg/m³) · Piel | ACGIH 20 ppm · Notación OTO (ACGIH 2025) | Log Kow = 2.72 | Sitio: Cóclea.
+Estireno (CAS 100-42-5): D.S. 594 40 ppm (170 mg/m³) · A.4 | ACGIH 10 ppm · Notación OTO (ACGIH 2024) | Log Kow = 2.95 | Sitio: Cóclea.
+Monóxido de carbono (CAS 630-08-0): D.S. 594 40 ppm (46 mg/m³) | ACGIH 25 ppm · OTO y 15 ppm (NIC 2025, propuesta) | Sitio: Vía Central.
+Plomo (CAS 7439-92-1): D.S. 594 0.05 mg/m³ · A.3 | ACGIH 0.05 mg/m³ · Notación OTO | Sitio: Vía Central.
+Cisplatino (CAS 15663-27-1): No aplica LPP (Protocolo Citostáticos MINSAL) | Log Kow = -2.19 | Sitio: Cóclea.
+Química Verde (Matriz AGREE / AGREEprep en TabAtlas.tsx y fichas):
+Cyrene (Dihidrolevoglucosenona): reemplaza a Tolueno, NMP, DMF, Tricloroetileno · Origen: Celulosa renovable (biomasa) · AGREE 0.82.
+DMI (Dimetil Isosorbida): reemplaza a Xileno, Etilbenceno, Estireno · Origen: Sorbitol bio-basado · AGREE 0.78.
+2-MeTHF (2-Metiltetrahidrofurano): reemplaza a n-Hexano, THF, Cloroformo · Origen: Furfural / residuos agrícolas · AGREE 0.74.
+Sistemas Acuosos Alcalinos / Poliuretano Disperso: reemplaza a Tricloroetileno y adhesivos base hexano/tolueno · AGREE 0.88.
+Calculadora de Selección EPA (TabSeleccionEpa + epa/engine.ts):
+Inputs: NPSeq dB(A) y NPSeq dB(C) por puesto (1 a 50), bandas de octava opcionales (63, 125, 250, 500, 1000, 2000, 4000, 8000 Hz), filtro por 5 tipos de protector y cumplimiento normativo (RFI ISP para casco/orejeras/bandas y PATT ACHS para tapones).
+Fórmulas visibles (ISO 4869-2 / NCh 1331):
+HML: d = L_C − L_A; si d ≤ 2 → APV = L − ((H − L)/8)·(d/2); si d ≥ 5 → APV = M − (H − M)/4; intermedio → APV = M − ((M − L)·(d − 2))/3; L'A = L_C − APV.
+SNR: L'A = L_C − SNR. Toma el L'A más alto (conservador) entre HML y SNR.
+Bandas de Octava (APV 84%, k = 1.0): APV_f = Att_f − SD_f, L'A = 10 · log10( Σ 10^((L_f − APV_f + A_f)/10) ).
+Rango objetivo y Score: rango objetivo L'A 60–80 dB(A) (óptimo operativo 68–75 dB(A), centro 70 dB(A)), score_compuesto = 0.7 · score_rango + 0.2 · score_disponibilidad + 0.05 (uso profesional) + 0.05 · (score_calidad/100).
+Outputs: Top 3 por evaluación clasificados como MEDIA (ranking 1, óptimo), ALTA (ranking 2) y BAJA (ranking 3), sobre 70 modelos reales de 10 marcas (3M, Activex, Aviator, GREENWAY, HOWARD LEIGHT, Honeywell, LIBUS, MASPROT, MSA, STEELPRO), ej.: 3M 1100 / 1110 (SNR 37, H/M/L 37/34/31, Cert. ACHS 06-2025 V2) o 3M Peltor LiteCom MT53H7A4400-EU (SNR 32, H/M/L 33/30/23, RFI ISP EPP2004).
+Los 7 Rubros Industriales (TabRubros.tsx) y Veredictos de Dictamen (ototox-engine.ts):
+7 Rubros: Imprentas y Artes Gráficas (84 – 93 dB(A)), Fabricación de Plásticos y Resinas (85 – 96 dB(A)), Pintura y Recubrimientos (85 – 94 dB(A)), Minería y Fundiciones (88 – 102 dB(A)), Calzado y Marroquinería (82 – 90 dB(A)), Metalmecánica y Maestranzas (83 – 94 dB(A)), Agricultura y Agroindustria (84 – 92 dB(A)).
+Veredictos textuales principales del Dictamen:
+Exposición Bajo Criterio de Acción
+ALERTA PREVENTIVA POR CO-EXPOSICIÓN OTOTÓXICA / SUPERACIÓN DE CRITERIO DE ACCIÓN (≥ 82 dB(A) / 50% %DRD) / ALERTA PREVENTIVA POR RUIDO IMPULSIVO (LpeakC 130–134.9 dB(C)peak)
+SOBREEXPOSICIÓN LEGAL (%DRD ≥ 100%) (y variantes por LpeakC ≥ 135, ≥ 140, o LPP D.S. 594 SUPERADO)
+ALTO RIESGO SINÉRGICO (Ruido + Ototóxico) / ALTO RIESGO SINÉRGICO (Ruido + Impulsivo + Ototóxico)
+5. Copy oficial, marca y llamados a la acción (CTA)
+Identidad, títulos y bajadas oficiales
+Título <title> y og:title (index.html): Ruido y ototóxicos: difusión y datos — Consultoría SSO
+Nombre en manifest.json: Ototox — Calculadora PREXOR v4 y Riesgo Ototóxico (short_name: Ototox)
+Subheader superior permanente (App.tsx):
+Izquierda: [OTO] Consultoría SSO · Sitio de difusión y ayuda sobre exposición ocupacional a ruido y ototóxicos
+Derecha: PREXOR v4 (Res. Ex. E5921/25) · D.S. N° 594
+Titulares <h1> de vistas principales:
+Calculadora de %DRD y Riesgo Ototóxico
+Selección y Prescripción de Elementos de Protección Auditiva (EPA)
+De la Anatomía a la Gestión en Terreno (Ruta Educativa)
+BD Ototóxicos: Catálogo Completo y Protocolos Chile
+Evidencia Científica y Normativa Internacional en Ototoxicidad Ocupacional / Catálogo Bibliográfico de Fuentes en Ototoxicidad (27)
+Rubros e Industrias de Mayor Riesgo Sinérgico
+Atlas Normativo, Referencias y Química Verde
+Autoría, contacto y Footer
+Footer (App.tsx): Consultoría SSO · Sitio de difusión y ayuda sobre exposición ocupacional a ruido y ototóxicos · PREXOR v4 y D.S. N° 594 + enlaces a Calculadora %DRD, Ruta Educativa, BD Ototóxicos, Evidencia y Fuentes, Rubros, Atlas Normativo, Catalogo tecnico (/seo/indice/).
+Organización y Autoría:
+JSON-LD: Consultoría SSO — Rodrigo Alfaro, Servicios de Ingeniería Acústica E.I.R.L. (https://consultoria-sso.cl/)
+Créditos visibles en Evidencia y Fuentes (Sección 4): Autor: Rodrigo Alfaro — Ingeniero Acústico · Higienista Industrial · Relator OAL · Revisión: 10 de noviembre de 2026.
+Correo oficial de aportes comunitarios (propuesta de fuentes, nuevos EPA y comercializadores): contacto@consultoria-sso.cl (y ralfaro@alfacustica.cl en <meta name="author">).
+Mensajes clave de difusión y advertencias legales / metodológicas
+Regla frente a marco chileno: «Válido legalmente en Canadá, en Chile la presencia de ototóxicos supone el aumento en un grado la periodicidad de la vigilancia de la salud auditiva.» (al explicar la regla -3 dB / 82 dB(A) de CSA Z1007-16 Cláusula 5.6).
+Punto ciego del EPA: «Co-exposición ototóxica activa en Calculadora de Dosis: el EPA NO protege contra agentes químicos. Los protectores auditivos atenúan solo energía sonora y no bloquean absorción dérmica ni inhalatoria.»
+Alcance de fuentes internacionales: «Ninguna de estas referencias internacionales constituye una exigencia legal exigible en Chile» y «ACGIH 2025: solo referencial en Chile; en Chile rige únicamente el D.S. N° 594 y bajo PREXOR v4».
+Sobreprotección (Evidencia, Módulo 04): «la meta es atenuar lo justo, no lo máximo. Seleccionar el protector según el nivel real de exposición, con L'A dentro del rango objetivo [60–80 dB(A); óptimo 68–75 dB(A)].»
+Llamados a la acción (CTA) principales en la UI
+Barra superior: Exportar CSV (y switch Claro / Oscuro).
+Calculadora: Cargar ejemplo de rubro..., PDF oficial ISP (Res. Ex. E5921/25), Exportar memoria (.txt), Imprimir informe, Ver ficha completa, Índice preventivo.
+Selección EPA: Calcular EPA (N eval.), Importar NPSeq X dB(A), Registrar modelo EPA, Añadir comercializador de EPA, PDF oficial ISP (Guía 01-EPP Auditivos), Exportar CSV / Exportar memoria (.txt).
+Ruta Educativa: PDF oficial ISP (Nota Técnica Ototóxicos), reproductor Audio Briefing Ototox + Temario del audio, botones de lámina 1–4 y Atajos (?).
+BD Ototóxicos / Rubros / Evidencia / Atlas: Evaluar en Calculadora, Simular (por rubro), Proponer fuente, Copiar enlace, Descargar Protocolo PREXOR 2013 — Norma Técnica N° 156 (PDF), Descargar Nota Técnica ISP sobre Ototóxicos (PDF oficial), Catálogo de 27 fuentes y citas.

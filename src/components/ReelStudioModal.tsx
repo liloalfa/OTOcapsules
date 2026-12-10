@@ -1,0 +1,747 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  BookmarkCheck,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Download,
+  Film,
+  Loader2,
+  Mic,
+  Pause,
+  Play,
+  RotateCcw,
+  Sparkles,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import type { ReelMeta } from '../data/reels';
+import { ReelSvgCanvas } from './reels/ReelSvgCanvas';
+import { OtoCircleSvg } from './OtoMarks';
+import { downloadPngCover, exportWebmVideo } from '../utils/exportReel';
+import {
+  downloadWavAudio,
+  getDefaultStyleForVoice,
+  getEffectiveDuration,
+  requestVoiceover,
+  VOICE_OPTIONS,
+  type GeneratedVoiceover,
+  type VoiceName,
+} from '../utils/voiceover';
+
+interface SavedDefaultState {
+  script: string;
+  voice: VoiceName;
+  stylePrompt: string;
+  isCustomDefault: boolean;
+}
+
+interface ReelStudioModalProps {
+  reel: ReelMeta;
+  totalCount: number;
+  voiceover?: GeneratedVoiceover;
+  savedDefault: SavedDefaultState;
+  onSaveVoiceover: (reelId: number, voiceover: GeneratedVoiceover) => void;
+  onSaveDefault: (
+    reelId: number,
+    payload: { script: string; voice: VoiceName; stylePrompt: string }
+  ) => void;
+  onResetDefault: (reelId: number) => void;
+  onClose: () => void;
+  onPrev: () => void;
+  onNext: () => void;
+}
+
+export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
+  reel,
+  totalCount,
+  voiceover,
+  savedDefault,
+  onSaveVoiceover,
+  onSaveDefault,
+  onResetDefault,
+  onClose,
+  onPrev,
+  onNext,
+}) => {
+  const [isPlaying, setIsPlaying] = useState(true);
+  const [isMuted, setIsMuted] = useState(false);
+  const [timeSec, setTimeSec] = useState(0);
+  const [copied, setCopied] = useState(false);
+  const [defaultSavedFlash, setDefaultSavedFlash] = useState(false);
+  const [exportState, setExportState] = useState<'idle' | 'recording' | 'done' | 'error'>('idle');
+  const [exportPct, setExportPct] = useState(0);
+  const [exportError, setExportError] = useState('');
+
+  // Voiceover & prompt states
+  const [selectedVoice, setSelectedVoice] = useState<VoiceName>(
+    voiceover?.voice ?? savedDefault.voice
+  );
+  const [stylePrompt, setStylePrompt] = useState(
+    voiceover?.stylePrompt ?? savedDefault.stylePrompt
+  );
+  const [scriptText, setScriptText] = useState(
+    voiceover?.script ?? savedDefault.script
+  );
+  const [ttsLoading, setTtsLoading] = useState(false);
+  const [ttsError, setTtsError] = useState('');
+
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const lastRef = useRef<number | null>(null);
+  const timeRef = useRef<number>(0);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const effectiveDuration = getEffectiveDuration(reel.durationSec, voiceover);
+
+  // Reset timeline & prompt fields when changing reel
+  useEffect(() => {
+    abortRef.current?.abort();
+    setExportState('idle');
+    setExportPct(0);
+    setExportError('');
+    setTtsError('');
+    setDefaultSavedFlash(false);
+    setScriptText(voiceover?.script ?? savedDefault.script);
+    setSelectedVoice(voiceover?.voice ?? savedDefault.voice);
+    setStylePrompt(voiceover?.stylePrompt ?? savedDefault.stylePrompt);
+    timeRef.current = 0;
+    setTimeSec(0);
+    setIsPlaying(true);
+    setCopied(false);
+  }, [
+    reel.id,
+    savedDefault.script,
+    savedDefault.voice,
+    savedDefault.stylePrompt,
+    voiceover?.script,
+    voiceover?.voice,
+    voiceover?.stylePrompt,
+  ]);
+
+  // Clamp current time if effective duration shrinks after regenerating voiceover
+  useEffect(() => {
+    if (timeRef.current > effectiveDuration) {
+      timeRef.current = 0;
+      setTimeSec(0);
+    }
+  }, [effectiveDuration]);
+
+  // Keep <audio> element synced with play/pause/mute/url
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.muted = isMuted;
+
+    if (!voiceover || !isPlaying || exportState === 'recording') {
+      audio.pause();
+      return;
+    }
+
+    if (Math.abs(audio.currentTime - timeRef.current) > 0.35) {
+      audio.currentTime = timeRef.current;
+    }
+    if (timeRef.current < (audio.duration || effectiveDuration)) {
+      audio.play().catch(() => {
+        // Browser autoplay policy fallback: user interaction will start it
+      });
+    }
+  }, [voiceover, isPlaying, isMuted, exportState, effectiveDuration]);
+
+  // Playback loop
+  useEffect(() => {
+    if (!isPlaying || exportState === 'recording') {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      lastRef.current = null;
+      return;
+    }
+
+    lastRef.current = null;
+    const tick = (now: number) => {
+      if (lastRef.current === null) lastRef.current = now;
+      const dt = (now - lastRef.current) / 1000;
+      lastRef.current = now;
+
+      const prev = timeRef.current;
+      const next = (prev + dt) % effectiveDuration;
+      timeRef.current = next;
+      setTimeSec(next);
+
+      // Restart audio smoothly when video loops back to 0
+      if (next < prev && audioRef.current && voiceover && !isMuted) {
+        audioRef.current.currentTime = 0;
+        audioRef.current.play().catch(() => undefined);
+      }
+
+      rafRef.current = requestAnimationFrame(tick);
+    };
+
+    rafRef.current = requestAnimationFrame(tick);
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    };
+  }, [isPlaying, exportState, effectiveDuration, voiceover, isMuted]);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT' || target.tagName === 'SELECT')) {
+        if (e.key === 'Escape') onClose();
+        return;
+      }
+      if (e.key === 'Escape') onClose();
+      else if (e.code === 'Space') {
+        e.preventDefault();
+        setIsPlaying((p) => !p);
+      } else if (e.key === 'ArrowLeft') onPrev();
+      else if (e.key === 'ArrowRight') onNext();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose, onPrev, onNext]);
+
+  const handleRestart = () => {
+    timeRef.current = 0;
+    setTimeSec(0);
+    if (audioRef.current && voiceover) {
+      audioRef.current.currentTime = 0;
+      if (!isMuted) audioRef.current.play().catch(() => undefined);
+    }
+    setIsPlaying(true);
+  };
+
+  const seekToTime = (val: number) => {
+    const clamped = Math.max(0, Math.min(effectiveDuration, val));
+    timeRef.current = clamped;
+    setTimeSec(clamped);
+    if (audioRef.current && voiceover) {
+      const clampedAudio = Math.min(clamped, audioRef.current.duration || clamped);
+      audioRef.current.currentTime = clampedAudio;
+    }
+  };
+
+  const handleScrub = (e: React.ChangeEvent<HTMLInputElement>) => {
+    seekToTime(parseFloat(e.target.value));
+  };
+
+  const handleVoiceChange = (nextVoice: VoiceName) => {
+    const prevDefaultStyle = getDefaultStyleForVoice(selectedVoice);
+    setSelectedVoice(nextVoice);
+    if (!stylePrompt.trim() || stylePrompt.trim() === prevDefaultStyle.trim()) {
+      setStylePrompt(getDefaultStyleForVoice(nextVoice));
+    }
+  };
+
+  const handleGenerateVoiceover = async () => {
+    if (!scriptText.trim()) {
+      setTtsError('Escribe el texto de locución antes de generar.');
+      return;
+    }
+    setTtsLoading(true);
+    setTtsError('');
+    try {
+      const generated = await requestVoiceover({
+        text: scriptText.trim(),
+        voiceName: selectedVoice,
+        style: stylePrompt.trim() || getDefaultStyleForVoice(selectedVoice),
+        reelTitle: reel.title,
+        storyboardBeats: reel.storyboardBeats,
+      });
+      onSaveVoiceover(reel.id, generated);
+      timeRef.current = 0;
+      setTimeSec(0);
+      setIsPlaying(true);
+    } catch (err) {
+      setTtsError(err instanceof Error ? err.message : 'No se pudo generar la locución.');
+    } finally {
+      setTtsLoading(false);
+    }
+  };
+
+  const handleSaveAsDefault = () => {
+    const cleanScript = scriptText.trim() || reel.voiceoverScript;
+    const cleanStyle = stylePrompt.trim() || getDefaultStyleForVoice(selectedVoice);
+    onSaveDefault(reel.id, {
+      script: cleanScript,
+      voice: selectedVoice,
+      stylePrompt: cleanStyle,
+    });
+    setDefaultSavedFlash(true);
+    setTimeout(() => setDefaultSavedFlash(false), 2400);
+  };
+
+  const handleRestoreOriginal = () => {
+    onResetDefault(reel.id);
+    const baseVoice: VoiceName = 'Puck';
+    setSelectedVoice(baseVoice);
+    setStylePrompt(getDefaultStyleForVoice(baseVoice));
+    setScriptText(reel.voiceoverScript);
+  };
+
+  const handleCopyCaption = async () => {
+    try {
+      await navigator.clipboard.writeText(reel.socialCaption);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Fallback ignored
+    }
+  };
+
+  const handleDownloadPng = async () => {
+    if (!svgRef.current) return;
+    try {
+      await downloadPngCover(
+        svgRef.current,
+        `${String(reel.id).padStart(2, '0')}-${reel.slug}-portada.png`
+      );
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Error al generar PNG');
+    }
+  };
+
+  const renderAtTime = useCallback(async (t: number) => {
+    timeRef.current = t;
+    setTimeSec(t);
+    await new Promise((r) => requestAnimationFrame(() => r(undefined)));
+  }, []);
+
+  const handleExportVideo = async () => {
+    if (exportState === 'recording') {
+      abortRef.current?.abort();
+      setExportState('idle');
+      return;
+    }
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setIsPlaying(false);
+    audioRef.current?.pause();
+    setExportState('recording');
+    setExportPct(0);
+    setExportError('');
+
+    try {
+      await exportWebmVideo(
+        reel,
+        renderAtTime,
+        () => svgRef.current,
+        setExportPct,
+        controller.signal,
+        voiceover?.blob ?? null
+      );
+      setExportState('done');
+      setTimeout(() => setExportState('idle'), 2600);
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setExportState('error');
+        setExportError(err instanceof Error ? err.message : 'No se pudo exportar el video');
+      }
+    }
+  };
+
+  const pct = Math.min(100, (timeSec / effectiveDuration) * 100);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-[#0A1F44]/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Reproductor ${reel.title}`}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      {/* Hidden synchronized audio track */}
+      {voiceover && (
+        <audio
+          ref={audioRef}
+          src={voiceover.url}
+          preload="auto"
+        />
+      )}
+
+      <div className="w-full max-w-5xl bg-white border border-[#E5E7EB] rounded-lg shadow-xl overflow-hidden flex flex-col lg:flex-row max-h-[94dvh]">
+        {/* Left: 9:16 Vertical Stage + Discrete Player Bar */}
+        <div className="bg-[#F3F4F6] p-4 sm:p-6 flex flex-col items-center justify-center lg:w-[420px] shrink-0 border-b lg:border-b-0 lg:border-r border-[#E5E7EB]">
+          <div className="w-full max-w-[295px] sm:max-w-[325px] aspect-[9/16] bg-[#F9FAFB] rounded-lg border border-[#D1D5DB] shadow-sm overflow-hidden">
+            <ReelSvgCanvas
+              reel={reel}
+              timeSec={timeSec}
+              durationSec={effectiveDuration}
+              voiceover={voiceover}
+              svgRef={svgRef}
+              className="w-full h-full block"
+            />
+          </div>
+
+          {/* Scrub & Playback Controls */}
+          <div className="w-full max-w-[325px] mt-4 space-y-2.5">
+            <input
+              type="range"
+              min={0}
+              max={effectiveDuration}
+              step={0.05}
+              value={Math.min(timeSec, effectiveDuration)}
+              onChange={handleScrub}
+              aria-label="Progreso de la animación"
+              className="w-full accent-[#0A1F44] cursor-pointer"
+            />
+
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setIsPlaying((p) => !p)}
+                  disabled={exportState === 'recording'}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#0A1F44] text-white text-xs font-semibold hover:bg-[#122E63] disabled:opacity-50 cursor-pointer"
+                >
+                  {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                  {isPlaying ? 'Pausar' : 'Reanudar'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRestart}
+                  disabled={exportState === 'recording'}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-white border border-[#D1D5DB] text-[#374151] text-xs font-medium hover:bg-[#F9FAFB] disabled:opacity-50 cursor-pointer"
+                  aria-label="Reiniciar animación"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+                {voiceover && (
+                  <button
+                    type="button"
+                    onClick={() => setIsMuted((m) => !m)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-white border border-[#D1D5DB] text-[#0A1F44] text-xs font-medium hover:bg-[#F9FAFB] cursor-pointer"
+                    aria-label={isMuted ? 'Activar audio' : 'Silenciar audio'}
+                  >
+                    {isMuted ? <VolumeX className="w-3.5 h-3.5 text-[#DC2626]" /> : <Volume2 className="w-3.5 h-3.5 text-[#16A34A]" />}
+                  </button>
+                )}
+              </div>
+
+              <span className="tabular-nums-data text-xs text-[#4B5563]">
+                {timeSec.toFixed(1)}s / {effectiveDuration.toFixed(1)}s ({Math.round(pct)}%)
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Technical Metadata, Voiceover Studio, Social Copy & Export */}
+        <div className="flex-1 p-5 sm:p-6 flex flex-col justify-between overflow-y-auto">
+          <div className="space-y-4">
+            {/* Modal Top Row */}
+            <div className="flex items-start justify-between gap-4 pb-3 border-b border-[#E5E7EB]">
+              <div className="flex items-center gap-2.5">
+                <OtoCircleSvg size={28} />
+                <div>
+                  <div className="text-xs text-[#6B7280] tabular-nums-data">
+                    Cápsula #{String(reel.id).padStart(2, '0')} de {totalCount} · {reel.themeLabel} · 1080×1920
+                  </div>
+                  <h2 className="text-xl font-bold text-[#0A1F44] leading-tight mt-0.5">
+                    {reel.title}
+                  </h2>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-2 rounded-md text-[#6B7280] hover:text-[#111827] hover:bg-[#F3F4F6] cursor-pointer"
+                aria-label="Cerrar reproductor"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Key Info */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <div
+                className="p-3 rounded-md bg-[#F9FAFB] border border-[#E5E7EB]"
+                style={{ borderLeft: `4px solid ${reel.accentHex}` }}
+              >
+                <div className="text-[#6B7280] font-medium">Dato técnico</div>
+                <div className="mt-0.5 tabular-nums-data font-bold text-[#16A34A]">
+                  {reel.keyStat}
+                </div>
+              </div>
+              <div className="p-3 rounded-md bg-[#F9FAFB] border border-[#E5E7EB]">
+                <div className="text-[#6B7280] font-medium">Respaldo normativo</div>
+                <div className="mt-0.5 font-semibold text-[#0A1F44]">
+                  {reel.normativeRefs}
+                </div>
+              </div>
+            </div>
+
+            {/* Voiceover & Real-Time Choreography Generator Studio */}
+            <div
+              className="p-4 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] space-y-3"
+              style={{ borderLeft: '4px solid #0A1F44' }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Mic className="w-4 h-4 text-[#0A1F44]" />
+                  <span className="text-xs font-bold text-[#0A1F44]">
+                    Locución + Animación Acoplada en Tiempo Real
+                  </span>
+                </div>
+                {voiceover ? (
+                  <span className="text-xs font-semibold text-[#16A34A] tabular-nums-data">
+                    Audio {voiceover.durationSec.toFixed(1)}s · Video {effectiveDuration.toFixed(1)}s ✓
+                  </span>
+                ) : savedDefault.isCustomDefault ? (
+                  <span className="text-xs font-semibold text-[#0A1F44]">
+                    Default personalizado activo
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <select
+                  value={selectedVoice}
+                  onChange={(e) => handleVoiceChange(e.target.value as VoiceName)}
+                  aria-label="Seleccionar voz de locución"
+                  className="flex-1 px-3 py-1.5 rounded-md bg-white border border-[#D1D5DB] text-xs font-medium text-[#111827] focus:outline-2 focus:outline-[#0A1F44]"
+                >
+                  {VOICE_OPTIONS.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={handleGenerateVoiceover}
+                  disabled={ttsLoading}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[#0A1F44] text-white text-xs font-semibold hover:bg-[#122E63] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                >
+                  {ttsLoading ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      Generando voz + sync...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3.5 h-3.5" />
+                      {voiceover ? 'Regenerar voz y animación' : 'Generar voz y animación'}
+                    </>
+                  )}
+                </button>
+
+                {voiceover && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadWavAudio(
+                        voiceover.blob,
+                        `${String(reel.id).padStart(2, '0')}-${reel.slug}-locucion.wav`
+                      )
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-white border border-[#D1D5DB] text-[#0A1F44] text-xs font-semibold hover:bg-[#F3F4F6] cursor-pointer whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    .wav
+                  </button>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">
+                  Prompt de tono y estilo (dirección del locutor)
+                </label>
+                <input
+                  type="text"
+                  value={stylePrompt}
+                  onChange={(e) => setStylePrompt(e.target.value)}
+                  aria-label="Prompt de tono y estilo de voz"
+                  className="w-full px-2.5 py-1.5 rounded-md bg-white border border-[#D1D5DB] text-xs text-[#1F2937] focus:outline-2 focus:outline-[#0A1F44]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">
+                  Guion (bias para locución y regeneración de animación)
+                </label>
+                <textarea
+                  value={scriptText}
+                  onChange={(e) => setScriptText(e.target.value)}
+                  rows={3}
+                  aria-label="Guion de locución"
+                  className="w-full p-2.5 rounded-md bg-white border border-[#D1D5DB] text-xs text-[#1F2937] leading-relaxed focus:outline-2 focus:outline-[#0A1F44]"
+                />
+              </div>
+
+              {/* Save Prompt as Default / Restore Actions */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSaveAsDefault}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white border border-[#0A1F44] text-[#0A1F44] text-xs font-semibold hover:bg-[#EFF6FF] transition-colors cursor-pointer"
+                  >
+                    {defaultSavedFlash ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[#16A34A]" />
+                        Guardado como default ✓
+                      </>
+                    ) : (
+                      <>
+                        <BookmarkCheck className="w-3.5 h-3.5" />
+                        Guardar prompt como default
+                      </>
+                    )}
+                  </button>
+
+                  {(savedDefault.isCustomDefault || scriptText !== reel.voiceoverScript) && (
+                    <button
+                      type="button"
+                      onClick={handleRestoreOriginal}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium text-[#6B7280] hover:text-[#111827] hover:bg-white border border-transparent hover:border-[#D1D5DB] cursor-pointer"
+                    >
+                      Restaurar base
+                    </button>
+                  )}
+                </div>
+
+                <span className="text-[11px] text-[#6B7280]">
+                  Guarda voz, estilo y guion para futuras sesiones
+                </span>
+              </div>
+
+              {/* Clickable Synchronized Voice Cues */}
+              {voiceover && voiceover.choreography.cues.length > 0 && (
+                <div className="pt-2 border-t border-[#E5E7EB] space-y-1.5">
+                  <div className="text-[11px] font-bold text-[#0A1F44] flex items-center justify-between gap-2">
+                    <span>Acoplamiento en tiempo real ({voiceover.choreography.cues.length} hitos de voz)</span>
+                    {voiceover.choreography.biasSummary && (
+                      <span className="font-normal text-[#6B7280] truncate max-w-[260px]">
+                        {voiceover.choreography.biasSummary}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {voiceover.choreography.cues.map((cue, idx) => {
+                      const isActive = timeSec >= cue.startSec && timeSec <= cue.endSec;
+                      return (
+                        <button
+                          key={`${cue.startSec}-${idx}`}
+                          type="button"
+                          onClick={() => seekToTime(cue.startSec)}
+                          title={cue.spokenPhrase}
+                          className={`inline-flex items-center gap-1.5 px-2 py-1 rounded border text-[11px] font-medium transition-colors cursor-pointer tabular-nums-data ${
+                            isActive
+                              ? 'bg-[#0A1F44] border-[#0A1F44] text-white'
+                              : 'bg-white border-[#D1D5DB] text-[#374151] hover:border-[#0A1F44]'
+                          }`}
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: isActive ? '#86EFAC' : cue.accentHex }}
+                          />
+                          <span>{cue.startSec.toFixed(1)}s</span>
+                          <span>· {cue.visualBadge}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {ttsError && (
+                <p className="text-xs font-medium text-[#DC2626]">{ttsError}</p>
+              )}
+            </div>
+
+            {/* Ready-to-Post Social Caption */}
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <span className="text-xs font-bold text-[#0A1F44]">
+                  Copy sugerido ({reel.platforms})
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyCaption}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#D1D5DB] bg-white text-xs font-semibold text-[#0A1F44] hover:bg-[#F9FAFB] cursor-pointer"
+                >
+                  {copied ? <Check className="w-3.5 h-3.5 text-[#16A34A]" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copied ? 'Copiado' : 'Copiar copy'}
+                </button>
+              </div>
+              <pre className="p-3 rounded-md bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#374151] whitespace-pre-wrap font-sans leading-relaxed max-h-28 overflow-y-auto">
+                {reel.socialCaption}
+              </pre>
+            </div>
+
+            {/* Export Tools */}
+            <div className="pt-3 border-t border-[#E5E7EB]">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleExportVideo}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-[#16A34A] text-white text-xs font-semibold hover:bg-[#15803D] transition-colors cursor-pointer"
+                >
+                  <Film className="w-4 h-4" />
+                  {exportState === 'recording'
+                    ? `Grabando WebM (${exportPct}%) · Cancelar`
+                    : exportState === 'done'
+                    ? 'Video WebM descargado ✓'
+                    : voiceover
+                    ? 'Exportar Video + Voz (.webm)'
+                    : 'Exportar Video (.webm)'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadPng}
+                  disabled={exportState === 'recording'}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-white border border-[#D1D5DB] text-[#0A1F44] text-xs font-semibold hover:bg-[#F9FAFB] disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  Descargar Portada (.png)
+                </button>
+              </div>
+
+              {exportState === 'recording' && (
+                <div className="mt-2.5 w-full h-2 rounded-full bg-[#E5E7EB] overflow-hidden">
+                  <div
+                    className="h-full bg-[#16A34A] transition-all duration-100"
+                    style={{ width: `${exportPct}%` }}
+                  />
+                </div>
+              )}
+
+              {exportError && (
+                <p className="mt-2 text-xs font-medium text-[#DC2626]">{exportError}</p>
+              )}
+            </div>
+          </div>
+
+          {/* Bottom Prev / Next Reel Navigation */}
+          <div className="mt-5 pt-3.5 border-t border-[#E5E7EB] flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={onPrev}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[#D1D5DB] bg-white text-xs font-semibold text-[#374151] hover:bg-[#F9FAFB] cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" />
+              Cápsula anterior
+            </button>
+            <button
+              type="button"
+              onClick={onNext}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[#D1D5DB] bg-white text-xs font-semibold text-[#374151] hover:bg-[#F9FAFB] cursor-pointer"
+            >
+              Siguiente cápsula
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
