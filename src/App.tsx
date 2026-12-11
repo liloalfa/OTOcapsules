@@ -1,7 +1,8 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { MotionConfig, motion } from 'motion/react';
-import { ExternalLink, Loader2, Mic, Play, Square } from 'lucide-react';
-import { REELS, THEME_GROUPS, type ReelMeta, type ThemeId } from './data/reels';
+import { Calculator, ExternalLink, Layers, Loader2, Mic, Play, Square } from 'lucide-react';
+import { REELS, THEME_GROUPS, type LayerId, type ReelMeta, type ThemeId } from './data/reels';
+import { CASE_REELS, CASE_THEME_GROUPS } from './data/casosDosis';
 import { ConsultoriaLogoSvg, OtoCircleSvg } from './components/OtoMarks';
 import { ReelThumbnailCard } from './components/ReelThumbnailCard';
 import { ReelStudioModal } from './components/ReelStudioModal';
@@ -19,6 +20,7 @@ import {
 } from './utils/promptDefaults';
 
 export default function App() {
+  const [activeLayer, setActiveLayer] = useState<LayerId>('casos-dosis');
   const [activeFilter, setActiveFilter] = useState<'all' | ThemeId>('all');
   const [globalAutoPlay, setGlobalAutoPlay] = useState(false);
   const [selectedReel, setSelectedReel] = useState<ReelMeta | null>(null);
@@ -30,12 +32,25 @@ export default function App() {
   const [batchError, setBatchError] = useState('');
   const batchAbortRef = useRef(false);
 
-  const visibleThemes = useMemo(() => {
-    if (activeFilter === 'all') return THEME_GROUPS;
-    return THEME_GROUPS.filter((g) => g.id === activeFilter);
-  }, [activeFilter]);
+  const activeThemeGroups = activeLayer === 'fundamentos' ? THEME_GROUPS : CASE_THEME_GROUPS;
+  const activeReels: ReelMeta[] = activeLayer === 'fundamentos' ? REELS : CASE_REELS;
+  const totalCatalogCount = REELS.length + CASE_REELS.length;
 
-  const voiceCount = Object.keys(voiceovers).length;
+  const visibleThemes = useMemo(() => {
+    if (activeFilter === 'all') return activeThemeGroups;
+    return activeThemeGroups.filter((g) => g.id === activeFilter);
+  }, [activeFilter, activeThemeGroups]);
+
+  const activeVoiceCount = useMemo(
+    () => activeReels.filter((r) => Boolean(voiceovers[r.id])).length,
+    [activeReels, voiceovers]
+  );
+
+  const handleSelectLayer = (layer: LayerId) => {
+    if (layer === activeLayer) return;
+    setActiveLayer(layer);
+    setActiveFilter('all');
+  };
 
   const handleSaveVoiceover = useCallback((reelId: number, voiceover: GeneratedVoiceover) => {
     setVoiceovers((prev) => {
@@ -86,8 +101,8 @@ export default function App() {
       return;
     }
 
-    const pending = REELS.filter((r) => !voiceovers[r.id]);
-    const targets = pending.length > 0 ? pending : REELS;
+    const pending = activeReels.filter((r) => !voiceovers[r.id]);
+    const targets = pending.length > 0 ? pending : activeReels;
 
     batchAbortRef.current = false;
     setBatchError('');
@@ -124,16 +139,18 @@ export default function App() {
 
   const handlePrevReel = () => {
     if (!selectedReel) return;
-    const idx = REELS.findIndex((r) => r.id === selectedReel.id);
-    const prevIdx = (idx - 1 + REELS.length) % REELS.length;
-    setSelectedReel(REELS[prevIdx]);
+    const idx = activeReels.findIndex((r) => r.id === selectedReel.id);
+    if (idx === -1) return;
+    const prevIdx = (idx - 1 + activeReels.length) % activeReels.length;
+    setSelectedReel(activeReels[prevIdx]);
   };
 
   const handleNextReel = () => {
     if (!selectedReel) return;
-    const idx = REELS.findIndex((r) => r.id === selectedReel.id);
-    const nextIdx = (idx + 1) % REELS.length;
-    setSelectedReel(REELS[nextIdx]);
+    const idx = activeReels.findIndex((r) => r.id === selectedReel.id);
+    if (idx === -1) return;
+    const nextIdx = (idx + 1) % activeReels.length;
+    setSelectedReel(activeReels[nextIdx]);
   };
 
   return (
@@ -144,7 +161,7 @@ export default function App() {
     <div className="min-h-screen bg-[#F9FAFB] text-[#111827] flex flex-col">
       {/* Top Bar (flat crisp engineering + exact Consultoría SSO Navy logo & OTO mark) */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-[#E5E7EB]">
-        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
           {/* Zone 1: Brand Mark */}
           <a
             href="#top"
@@ -159,21 +176,14 @@ export default function App() {
 
           {/* Zone 2: Thematic Section Links */}
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[#4B5563]">
-            {THEME_GROUPS.map((group) => (
+            {activeThemeGroups.map((group) => (
               <a
-                key={group.id}
+                key={`${activeLayer}-${group.id}`}
                 href={`#tema-${group.id}`}
                 onClick={() => setActiveFilter('all')}
                 className="hover:text-[#0A1F44] transition-colors whitespace-nowrap shrink-0"
               >
-                {group.order}.{' '}
-                {group.id === 'mitos'
-                  ? 'Mitos'
-                  : group.id === 'biologia'
-                  ? 'Biología'
-                  : group.id === 'normativa'
-                  ? 'Normativa'
-                  : 'Herramientas'}
+                {group.order}. {group.title.split(',')[0].split(' ')[0]}
               </a>
             ))}
           </nav>
@@ -195,18 +205,58 @@ export default function App() {
 
       {/* Main Content */}
       <main id="top" className="flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 py-8 sm:py-10">
+        {/* Layer Switcher Bar */}
+        <div
+          className="mb-6 inline-flex flex-wrap items-center gap-1.5 p-1.5 bg-white border border-[#E5E7EB] rounded-xl shadow-xs"
+          role="tablist"
+          aria-label="Seleccionar capa de animaciones"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeLayer === 'fundamentos'}
+            onClick={() => handleSelectLayer('fundamentos')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+              activeLayer === 'fundamentos'
+                ? 'bg-[#0A1F44] text-white'
+                : 'text-[#4B5563] hover:text-[#0A1F44] hover:bg-[#F3F4F6]'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            Capa 1 · Cápsulas Fundamentales ({REELS.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeLayer === 'casos-dosis'}
+            onClick={() => handleSelectLayer('casos-dosis')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+              activeLayer === 'casos-dosis'
+                ? 'bg-[#16A34A] text-white'
+                : 'text-[#4B5563] hover:text-[#0A1F44] hover:bg-[#F3F4F6]'
+            }`}
+          >
+            <Calculator className="w-3.5 h-3.5" />
+            Capa 2 · Casos Calculadora de Dosis ({CASE_REELS.length})
+          </button>
+        </div>
+
         {/* Hero Intro & Controls */}
         <section className="pb-8 border-b border-[#E5E7EB]">
           <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6">
             <div className="max-w-3xl">
               <p className="text-xs text-[#6B7280] tabular-nums-data">
-                PREXOR v4 (Res. Ex. E5921/25) · D.S. N° 594 · Formato vertical 9:16 (1080×1920) · {voiceCount}/12 locuciones listas
+                PREXOR v4 (Res. Ex. E5921/25) · D.S. N° 594 · Formato vertical 9:16 (1080×1920) · {activeVoiceCount}/{activeReels.length} locuciones listas en esta capa
               </p>
               <h1 className="mt-2 text-2xl sm:text-4xl font-extrabold text-[#0A1F44] tracking-tight text-balance">
-                Biblioteca de Animaciones Cortas · Ruido y Ototóxicos
+                {activeLayer === 'fundamentos'
+                  ? 'Biblioteca de Animaciones Cortas · Ruido y Ototóxicos'
+                  : 'Capa 2 · Simulaciones Reales en Calculadora de Dosis'}
               </h1>
               <p className="mt-2.5 text-sm sm:text-base text-[#4B5563] leading-relaxed">
-                12 cápsulas verticales listas para LinkedIn, Instagram Reels, TikTok y Facebook. Genera locuciones en español con IA, previsualiza sincronizado con el audio y exporta cada video con voz en <code>.webm</code> o portada en <code>.png</code>.
+                {activeLayer === 'fundamentos'
+                  ? '12 cápsulas verticales listas para LinkedIn, Instagram Reels, TikTok y Facebook. Genera locuciones en español con IA, previsualiza sincronizado con el audio y exporta cada video con voz en .webm o portada en .png.'
+                  : '20 historias reales por rubro —incluyendo el taller de señaléticas de Don Juanito, minería en altura, turnos de 12 horas, solventes ototóxicos y comparativas q = 3 vs q = 5— mostrando el ingreso de mediciones y resultados en la Calculadora de Dosis.'}
               </p>
             </div>
 
@@ -244,9 +294,9 @@ export default function App() {
                 ) : (
                   <>
                     <Mic className="w-3.5 h-3.5" />
-                    {voiceCount === REELS.length
-                      ? 'Regenerar todas las locuciones'
-                      : `Generar locuciones (${REELS.length - voiceCount} pendientes)`}
+                    {activeVoiceCount === activeReels.length
+                      ? 'Regenerar locuciones de esta capa'
+                      : `Generar locuciones (${activeReels.length - activeVoiceCount} pendientes)`}
                   </>
                 )}
               </button>
@@ -296,14 +346,14 @@ export default function App() {
                   : 'text-[#6B7280] hover:text-[#111827]'
               }`}
             >
-              Todas ({REELS.length})
+              Todas ({activeReels.length})
             </button>
-            {THEME_GROUPS.map((group) => {
-              const count = REELS.filter((r) => r.themeId === group.id).length;
+            {activeThemeGroups.map((group) => {
+              const count = activeReels.filter((r) => r.themeId === group.id).length;
               const isSelected = activeFilter === group.id;
               return (
                 <button
-                  key={group.id}
+                  key={`${activeLayer}-${group.id}`}
                   type="button"
                   role="tab"
                   aria-selected={isSelected}
@@ -314,7 +364,7 @@ export default function App() {
                       : 'text-[#6B7280] hover:text-[#111827]'
                   }`}
                 >
-                  {group.order}. {group.title.split(' ')[0]} ({count})
+                  {group.order}. {group.title.split(',')[0].split(' ')[0]} ({count})
                 </button>
               );
             })}
@@ -324,10 +374,10 @@ export default function App() {
         {/* Stacked Thematic Thumbnail Sections */}
         <div className="mt-10 space-y-14">
           {visibleThemes.map((group) => {
-            const groupReels = REELS.filter((r) => r.themeId === group.id);
+            const groupReels = activeReels.filter((r) => r.themeId === group.id);
             return (
               <section
-                key={group.id}
+                key={`${activeLayer}-${group.id}`}
                 id={`tema-${group.id}`}
                 className="scroll-mt-24"
               >
@@ -372,7 +422,7 @@ export default function App() {
           <div className="flex items-center gap-2.5">
             <OtoCircleSvg size={20} className="shrink-0" />
             <span>
-              Consultoría SSO · Sitio de difusión y ayuda sobre exposición ocupacional a ruido y ototóxicos · PREXOR v4 y D.S. N° 594
+              Consultoría SSO · Sitio de difusión gratuita sobre exposición ocupacional a ruido y ototóxicos · PREXOR v4 y D.S. N° 594
             </span>
           </div>
           <a
@@ -390,7 +440,7 @@ export default function App() {
       {selectedReel && (
         <ReelStudioModal
           reel={selectedReel}
-          totalCount={REELS.length}
+          totalCount={totalCatalogCount}
           voiceover={voiceovers[selectedReel.id]}
           savedDefault={resolveReelDefaults(
             selectedReel.id,

@@ -1,4 +1,5 @@
 export type ThemeId = 'mitos' | 'biologia' | 'normativa' | 'herramientas';
+export type LayerId = 'fundamentos' | 'casos-dosis';
 
 export interface ThemeGroup {
   id: ThemeId;
@@ -297,8 +298,8 @@ export const REELS: ReelMeta[] = [
     themeId: 'herramientas',
     themeLabel: 'Herramientas Ototox',
     accentHex: '#16A34A',
-    durationSec: 15,
-    previewTimeSec: 9.8,
+    durationSec: 18,
+    previewTimeSec: 15.2,
     title: '70 Protectores Certificados RFI / ACHS en 1 Clic',
     hook: 'Importa tu NPSeq desde la Calculadora de Dosis y obtén el Top 3 normativo de EPP auditivos al instante.',
     keyStat: '70 modelos · 61 RFI ISP · 22 PATT ACHS',
@@ -310,10 +311,10 @@ export const REELS: ReelMeta[] = [
     socialCaption:
       '🛡️ Selecciona protectores auditivos con respaldo técnico real, no al azar.\n\nEn Ototox puedes importar tu NPSeq calculado, elegir entre 70 modelos de 10 marcas (61 con registro RFI ISP y 22 certificados PATT Lab. ACHS) y obtener el Top 3 con curva ISO 4869-2.\n\nDisponible gratis y sin registro 👉 https://oto.consultoria-sso.cl\n\n#RFIISP #ACHS #EPPAuditivo #PREXOR #ConsultoriaSSO',
     storyboardBeats: [
-      { id: 'b1', sceneSec: 0.8, label: 'Importar NPSeq', hint: 'Apertura importando nivel sonoro equivalente' },
-      { id: 'b2', sceneSec: 2.8, label: '70 modelos RFI / ACHS', hint: 'Cifras de 70 modelos, RFI ISP y PATT ACHS' },
-      { id: 'b3', sceneSec: 5.0, label: 'Ranking Top 3', hint: 'Despliegue del Top 3 de protectores recomendados' },
-      { id: 'b4', sceneSec: 7.8, label: 'Curva ISO 4869-2', hint: 'Trazado final de curva ISO y cierre web' },
+      { id: 'b1', sceneSec: 0.6, label: 'GES alterados en dosis', hint: 'Momento inicial cuando menciona haber evaluado dosis y que salieron GES alterados' },
+      { id: 'b2', sceneSec: 8.7, label: 'Inicio clic Importar NPSeq', hint: 'Momento exacto cuando termina de decir "respaldo legal real" y comienza "Importa tu nivel sonoro equivalente A y C"' },
+      { id: 'b3', sceneSec: 11.4, label: '70 modelos y Top 3', hint: 'Cuando dice "y obtén al instante el Top 3 entre 70 modelos certificados RFI del ISP y PATT"' },
+      { id: 'b4', sceneSec: 14.8, label: 'Curva ISO 4869-2', hint: 'Cuando dice "con curva ISO" y menciona el sitio web final' },
     ],
   },
   {
