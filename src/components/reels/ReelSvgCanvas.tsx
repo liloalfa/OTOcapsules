@@ -1,5 +1,6 @@
 import React from 'react';
 import type { ReelMeta } from '../../data/reels';
+import type { CaseReelMeta } from '../../data/casosDosis';
 import {
   getActiveVoiceCue,
   getVoiceEnergyAt,
@@ -24,6 +25,7 @@ import {
   Scene11QuimicaVerdeAGREE,
   Scene12RubrosChilenos,
 } from './scenesHerramientas';
+import { SceneCasoDosis } from './scenesCasosDosis';
 
 interface ReelSvgCanvasProps {
   reel: ReelMeta;
@@ -63,6 +65,9 @@ export const ReelSvgCanvas: React.FC<ReelSvgCanvasProps> = ({
     : 1;
 
   const renderScene = () => {
+    if ('caseSpec' in reel && (reel as CaseReelMeta).caseSpec) {
+      return <SceneCasoDosis t={sceneT} reel={reel as CaseReelMeta} />;
+    }
     switch (reel.id) {
       case 1:
         return <Scene01Paradoja2Min t={sceneT} />;

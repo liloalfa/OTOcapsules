@@ -172,6 +172,119 @@ function sanitizeChoreography(
   };
 }
 
+function parseGeminiErrorDetails(err: unknown): { code?: number; status?: string; message: string } {
+  if (!err || typeof err !== 'object') {
+    return { message: String(err ?? 'Error desconocido') };
+  }
+  const e = err as { status?: number; code?: number; message?: string };
+  let code = typeof e.status === 'number' ? e.status : typeof e.code === 'number' ? e.code : undefined;
+  let status: string | undefined;
+  let message = typeof e.message === 'string' ? e.message : 'Error inesperado';
+
+  const trimmed = message.trim();
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as {
+        error?: { code?: number; status?: string; message?: string };
+        code?: number;
+        status?: string;
+        message?: string;
+      };
+      const inner = parsed.error ?? parsed;
+      if (typeof inner.code === 'number') code = inner.code;
+      if (typeof inner.status === 'string') status = inner.status;
+      if (typeof inner.message === 'string') message = inner.message;
+    } catch {
+      // keep raw message
+    }
+  }
+  return { code, status, message };
+}
+
+function isTransientGeminiError(err: unknown): boolean {
+  const { code, status, message } = parseGeminiErrorDetails(err);
+  if (code === 503 || code === 429 || code === 500 || code === 502 || code === 504) return true;
+  if (status === 'UNAVAILABLE' || status === 'RESOURCE_EXHAUSTED' || status === 'INTERNAL') return true;
+  const lower = message.toLowerCase();
+  return (
+    lower.includes('high demand') ||
+    lower.includes('unavailable') ||
+    lower.includes('temporarily') ||
+    lower.includes('overloaded') ||
+    lower.includes('503')
+  );
+}
+
+function formatGeminiErrorResponse(err: unknown, fallbackMessage: string): { httpStatus: number; error: string } {
+  const { code, status, message } = parseGeminiErrorDetails(err);
+  const lower = message.toLowerCase();
+
+  if (code === 503 || status === 'UNAVAILABLE' || lower.includes('high demand')) {
+    return {
+      httpStatus: 503,
+      error:
+        'El modelo de IA está con alta demanda temporal (503). Se reintentó automáticamente, pero sigue saturado; por favor intenta nuevamente en unos segundos.',
+    };
+  }
+  if (code === 429 || status === 'RESOURCE_EXHAUSTED') {
+    return {
+      httpStatus: 429,
+      error:
+        'Se alcanzó temporalmente el límite de solicitudes (429). Espera unos segundos antes de volver a intentar.',
+    };
+  }
+  if (
+    code === 403 ||
+    status === 'PERMISSION_DENIED' ||
+    status === 'API_KEY_INVALID' ||
+    lower.includes('api key')
+  ) {
+    return {
+      httpStatus: code === 403 ? 403 : 400,
+      error: 'Error de autenticación con GEMINI_API_KEY. Revisa tu clave en Settings > Secrets.',
+    };
+  }
+  return {
+    httpStatus: code && code >= 400 && code < 600 ? code : 500,
+    error: message || fallbackMessage,
+  };
+}
+
+async function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function callWithRetryAndFallback<T>(
+  models: string[],
+  label: string,
+  fn: (model: string) => Promise<T>
+): Promise<T> {
+  let lastErr: unknown;
+  for (let m = 0; m < models.length; m++) {
+    const model = models[m];
+    const delays = [800, 1800];
+    for (let attempt = 0; attempt <= delays.length; attempt++) {
+      try {
+        return await fn(model);
+      } catch (err) {
+        lastErr = err;
+        const transient = isTransientGeminiError(err);
+        console.warn(
+          `[${label}] model=${model} attempt=${attempt + 1} failed (transient=${transient}):`,
+          parseGeminiErrorDetails(err).message
+        );
+        if (!transient) {
+          throw err;
+        }
+        if (attempt < delays.length) {
+          await sleep(delays[attempt]);
+        }
+      }
+    }
+  }
+  throw lastErr;
+}
+
 async function generateAudioChoreography(params: {
   base64Audio: string;
   mimeType: 'audio/wav' | 'audio/mp3';
@@ -210,52 +323,67 @@ Instrucciones estrictas:
 3. "detectedTranscript": transcripción fiel de lo hablado en el audio.
 4. "biasSummary": 1 frase breve explicando cómo quedó acoplada la animación al ritmo de la locución.`;
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: {
-      parts: [
-        {
-          inlineData: {
-            mimeType: params.mimeType,
-            data: params.base64Audio,
-          },
-        },
-        { text: prompt },
-      ],
-    },
-    config: {
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          beatTimingsSec: {
-            type: Type.ARRAY,
-            items: { type: Type.NUMBER },
-            description: '4 increasing timestamps in seconds aligning each storyboard beat to the spoken audio.',
-          },
-          cues: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                startSec: { type: Type.NUMBER },
-                endSec: { type: Type.NUMBER },
-                spokenPhrase: { type: Type.STRING },
-                visualBadge: { type: Type.STRING },
-                accentHex: { type: Type.STRING },
-                emphasis: { type: Type.STRING },
+  const response = await callWithRetryAndFallback(
+    ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
+    'Choreography',
+    (model) =>
+      ai.models.generateContent({
+        model,
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                mimeType: params.mimeType,
+                data: params.base64Audio,
               },
-              required: ['startSec', 'endSec', 'spokenPhrase', 'visualBadge', 'accentHex', 'emphasis'],
             },
-          },
-          detectedTranscript: { type: Type.STRING },
-          biasSummary: { type: Type.STRING },
+            { text: prompt },
+          ],
         },
-        required: ['beatTimingsSec', 'cues', 'biasSummary'],
-      },
-    },
-  });
+        config: {
+          ...(model === 'gemini-4-hydrogen'
+            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+            : {}),
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              beatTimingsSec: {
+                type: Type.ARRAY,
+                items: { type: Type.NUMBER },
+                description:
+                  '4 increasing timestamps in seconds aligning each storyboard beat to the spoken audio.',
+              },
+              cues: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    startSec: { type: Type.NUMBER },
+                    endSec: { type: Type.NUMBER },
+                    spokenPhrase: { type: Type.STRING },
+                    visualBadge: { type: Type.STRING },
+                    accentHex: { type: Type.STRING },
+                    emphasis: { type: Type.STRING },
+                  },
+                  required: [
+                    'startSec',
+                    'endSec',
+                    'spokenPhrase',
+                    'visualBadge',
+                    'accentHex',
+                    'emphasis',
+                  ],
+                },
+              },
+              detectedTranscript: { type: Type.STRING },
+              biasSummary: { type: Type.STRING },
+            },
+            required: ['beatTimingsSec', 'cues', 'biasSummary'],
+          },
+        },
+      })
+  );
 
   const parsed = JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
   const base = sanitizeChoreography(parsed, params.durationSec, params.voiceEnvelope);
@@ -323,30 +451,35 @@ async function startServer() {
         return res.json({ ...cached, cached: true });
       }
 
-      const response = await ttsAi.models.generateContent({
-        model: 'gemini-3.8-flash-lite-tts',
-        contents: [
-          {
-            role: 'user',
-            parts: [
+      const response = await callWithRetryAndFallback(
+        ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'],
+        'TTS',
+        (model) =>
+          ttsAi.models.generateContent({
+            model,
+            contents: [
               {
-                text: rawText,
-                speechMetadata: {
-                  style: rawStyle,
-                },
+                role: 'user',
+                parts: [
+                  {
+                    text: rawText,
+                    speechMetadata: {
+                      style: rawStyle,
+                    },
+                  },
+                ],
               },
             ],
-          },
-        ],
-        config: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName },
+            config: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName },
+                },
+              },
             },
-          },
-        },
-      });
+          })
+      );
 
       const base64Audio =
         response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
@@ -385,10 +518,12 @@ async function startServer() {
 
       return res.json({ ...payload, cached: false });
     } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : 'Error inesperado al generar la locución.';
       console.error('[TTS Error]', err);
-      return res.status(500).json({ error: message });
+      const { httpStatus, error } = formatGeminiErrorResponse(
+        err,
+        'Error inesperado al generar la locución.'
+      );
+      return res.status(httpStatus).json({ error });
     }
   });
 
@@ -461,10 +596,12 @@ async function startServer() {
         detectedTranscript,
       });
     } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : 'Error al analizar la locución cargada.';
       console.error('[Choreography Upload Error]', err);
-      return res.status(500).json({ error: message });
+      const { httpStatus, error } = formatGeminiErrorResponse(
+        err,
+        'Error al analizar la locución cargada.'
+      );
+      return res.status(httpStatus).json({ error });
     }
   });
 

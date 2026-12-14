@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { motion } from 'motion/react';
 import {
   BookmarkCheck,
   Check,
@@ -8,10 +10,12 @@ import {
   Download,
   Film,
   Loader2,
+  Maximize2,
   Mic,
   Pause,
   Play,
   RotateCcw,
+  Smartphone,
   Sparkles,
   Upload,
   Volume2,
@@ -39,6 +43,38 @@ interface SavedDefaultState {
   stylePrompt: string;
   isCustomDefault: boolean;
 }
+
+const MODAL_SPRING = {
+  type: 'spring' as const,
+  mass: 0.8,
+  stiffness: 220,
+  damping: 24,
+  velocity: 1.8,
+};
+
+const modalShellVariants = {
+  hidden: { opacity: 0, scale: 0.92, y: 20 },
+  visible: {
+    opacity: 1,
+    scale: 1,
+    y: 0,
+    transition: {
+      ...MODAL_SPRING,
+      when: 'beforeChildren' as const,
+      staggerChildren: 0.045,
+    },
+  },
+};
+
+const modalCardVariants = {
+  hidden: { opacity: 0, scale: 0.94, y: 14 },
+  visible: { opacity: 1, scale: 1, y: 0, transition: MODAL_SPRING },
+};
+
+const modalTitleClipVariants = {
+  hidden: { clipPath: 'inset(100% 0% 0% 0%)', y: 12, opacity: 0 },
+  visible: { clipPath: 'inset(0% 0% 0% 0%)', y: 0, opacity: 1, transition: MODAL_SPRING },
+};
 
 interface ReelStudioModalProps {
   reel: ReelMeta;
@@ -76,6 +112,8 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
   const [exportState, setExportState] = useState<'idle' | 'recording' | 'done' | 'error'>('idle');
   const [exportPct, setExportPct] = useState(0);
   const [exportError, setExportError] = useState('');
+  const [isMobileSolo, setIsMobileSolo] = useState(false);
+  const [mobileFrameSize, setMobileFrameSize] = useState<'390' | 'fit'>('390');
 
   // Voiceover & prompt states
   const [selectedVoice, setSelectedVoice] = useState<VoiceName>(
@@ -195,11 +233,16 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT' || target.tagName === 'SELECT')) {
-        if (e.key === 'Escape') onClose();
+        if (e.key === 'Escape') {
+          if (isMobileSolo) setIsMobileSolo(false);
+          else onClose();
+        }
         return;
       }
-      if (e.key === 'Escape') onClose();
-      else if (e.code === 'Space') {
+      if (e.key === 'Escape') {
+        if (isMobileSolo) setIsMobileSolo(false);
+        else onClose();
+      } else if (e.code === 'Space') {
         e.preventDefault();
         setIsPlaying((p) => !p);
       } else if (e.key === 'ArrowLeft') onPrev();
@@ -207,7 +250,7 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, onPrev, onNext]);
+  }, [isMobileSolo, onClose, onPrev, onNext]);
 
   const handleRestart = () => {
     timeRef.current = 0;
@@ -337,10 +380,11 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
     }
   };
 
-  const renderAtTime = useCallback(async (t: number) => {
+  const renderAtTime = useCallback((t: number) => {
     timeRef.current = t;
-    setTimeSec(t);
-    await new Promise((r) => requestAnimationFrame(() => r(undefined)));
+    flushSync(() => {
+      setTimeSec(t);
+    });
   }, []);
 
   const handleExportVideo = async () => {
@@ -398,16 +442,24 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
         />
       )}
 
-      <div className="w-full max-w-5xl bg-white border border-[#E5E7EB] rounded-lg shadow-xl overflow-hidden flex flex-col lg:flex-row max-h-[94dvh]">
+      <motion.div
+        variants={modalShellVariants}
+        initial="hidden"
+        animate="visible"
+        className="w-full max-w-5xl bg-white border border-[#E5E7EB] rounded-lg shadow-xl overflow-hidden flex flex-col lg:flex-row max-h-[94dvh]"
+      >
         {/* Left: 9:16 Vertical Stage + Discrete Player Bar */}
-        <div className="bg-[#F3F4F6] p-4 sm:p-6 flex flex-col items-center justify-center lg:w-[420px] shrink-0 border-b lg:border-b-0 lg:border-r border-[#E5E7EB]">
+        <motion.div
+          variants={modalCardVariants}
+          className="bg-[#F3F4F6] p-4 sm:p-6 flex flex-col items-center justify-center lg:w-[420px] shrink-0 border-b lg:border-b-0 lg:border-r border-[#E5E7EB]"
+        >
           <div className="w-full max-w-[295px] sm:max-w-[325px] aspect-[9/16] bg-[#F9FAFB] rounded-lg border border-[#D1D5DB] shadow-sm overflow-hidden">
             <ReelSvgCanvas
               reel={reel}
               timeSec={timeSec}
               durationSec={effectiveDuration}
               voiceover={voiceover}
-              svgRef={svgRef}
+              svgRef={isMobileSolo ? undefined : svgRef}
               className="w-full h-full block"
             />
           </div>
@@ -461,8 +513,19 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
                 {timeSec.toFixed(1)}s / {effectiveDuration.toFixed(1)}s ({Math.round(pct)}%)
               </span>
             </div>
+
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.96 }}
+              onClick={() => setIsMobileSolo(true)}
+              disabled={exportState === 'recording'}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-white border border-[#D1D5DB] text-[#0A1F44] text-xs font-semibold hover:bg-[#EFF6FF] hover:border-[#0A1F44] disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              Abrir solo animación en 1:1 Mobile
+            </motion.button>
           </div>
-        </div>
+        </motion.div>
 
         {/* Right: Technical Metadata, Voiceover Studio, Social Copy & Export */}
         <div className="flex-1 p-5 sm:p-6 flex flex-col justify-between overflow-y-auto">
@@ -475,9 +538,15 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
                   <div className="text-xs text-[#6B7280] tabular-nums-data">
                     Cápsula #{String(reel.id).padStart(2, '0')} de {totalCount} · {reel.themeLabel} · 1080×1920
                   </div>
-                  <h2 className="text-xl font-bold text-[#0A1F44] leading-tight mt-0.5">
+                  <motion.h2
+                    key={reel.id}
+                    variants={modalTitleClipVariants}
+                    initial="hidden"
+                    animate="visible"
+                    className="text-xl font-bold text-[#0A1F44] leading-tight mt-0.5"
+                  >
                     {reel.title}
-                  </h2>
+                  </motion.h2>
                 </div>
               </div>
 
@@ -492,7 +561,7 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
             </div>
 
             {/* Key Info */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+            <motion.div variants={modalCardVariants} className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
               <div
                 className="p-3 rounded-md bg-[#F9FAFB] border border-[#E5E7EB]"
                 style={{ borderLeft: `4px solid ${reel.accentHex}` }}
@@ -508,7 +577,7 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
                   {reel.normativeRefs}
                 </div>
               </div>
-            </div>
+            </motion.div>
 
             {/* Voiceover & Real-Time Choreography Generator Studio */}
             <div
@@ -582,7 +651,13 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
                 >
                   {ttsLoading ? (
                     <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <motion.span
+                        animate={{ rotate: 360 }}
+                        transition={{ repeat: Infinity, duration: 0.9, ease: [0.65, 0, 0.35, 1] }}
+                        className="inline-flex"
+                      >
+                        <Loader2 className="w-3.5 h-3.5" />
+                      </motion.span>
                       Generando voz + sync...
                     </>
                   ) : (
@@ -602,7 +677,13 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
                 >
                   {uploadLoading ? (
                     <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <motion.span
+                        animate={{ rotate: 360 }}
+                        transition={{ repeat: Infinity, duration: 0.9, ease: [0.65, 0, 0.35, 1] }}
+                        className="inline-flex"
+                      >
+                        <Loader2 className="w-3.5 h-3.5" />
+                      </motion.span>
                       Ajustando video...
                     </>
                   ) : (
@@ -761,8 +842,9 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
             {/* Export Tools */}
             <div className="pt-3 border-t border-[#E5E7EB]">
               <div className="flex flex-wrap items-center gap-2.5">
-                <button
+                <motion.button
                   type="button"
+                  whileTap={{ scale: 0.96 }}
                   onClick={handleExportVideo}
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-[#16A34A] text-white text-xs font-semibold hover:bg-[#15803D] transition-colors cursor-pointer"
                 >
@@ -774,24 +856,37 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
                     : voiceover
                     ? 'Exportar Video + Voz (.webm)'
                     : 'Exportar Video (.webm)'}
-                </button>
+                </motion.button>
 
-                <button
+                <motion.button
                   type="button"
+                  whileTap={{ scale: 0.96 }}
+                  onClick={() => setIsMobileSolo(true)}
+                  disabled={exportState === 'recording'}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md bg-white border border-[#0A1F44] text-[#0A1F44] text-xs font-semibold hover:bg-[#EFF6FF] disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  <Smartphone className="w-4 h-4" />
+                  Previsualizar 1:1 Mobile
+                </motion.button>
+
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
                   onClick={handleDownloadPng}
                   disabled={exportState === 'recording'}
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-white border border-[#D1D5DB] text-[#0A1F44] text-xs font-semibold hover:bg-[#F9FAFB] disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   <Download className="w-4 h-4" />
                   Descargar Portada (.png)
-                </button>
+                </motion.button>
               </div>
 
               {exportState === 'recording' && (
                 <div className="mt-2.5 w-full h-2 rounded-full bg-[#E5E7EB] overflow-hidden">
-                  <div
-                    className="h-full bg-[#16A34A] transition-all duration-100"
-                    style={{ width: `${exportPct}%` }}
+                  <motion.div
+                    className="h-full bg-[#16A34A]"
+                    animate={{ width: `${exportPct}%` }}
+                    transition={MODAL_SPRING}
                   />
                 </div>
               )}
@@ -822,7 +917,145 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
             </button>
           </div>
         </div>
-      </div>
+      </motion.div>
+
+      {/* Solo 1:1 Mobile Fullscreen Inspection Overlay */}
+      {isMobileSolo && (
+        <div
+          className="fixed inset-0 z-[60] bg-[#07132B]/92 backdrop-blur-md flex flex-col items-center justify-center p-3 sm:p-5"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Vista 1:1 Mobile — ${reel.title}`}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && exportState !== 'recording') {
+              setIsMobileSolo(false);
+            }
+          }}
+        >
+          {/* Minimal Floating Header Bar */}
+          <div className="w-full max-w-[520px] flex items-center justify-between gap-2 mb-2.5 text-white">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#CBD5E1]">
+              <Smartphone className="w-4 h-4 text-[#4ADE80]" />
+              <span className="tabular-nums-data">
+                #{String(reel.id).padStart(2, '0')} ·{' '}
+                {mobileFrameSize === '390' ? 'Mobile 1:1 (390×693)' : '9:16 Ampliado'}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setMobileFrameSize((m) => (m === '390' ? 'fit' : '390'))}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/20 text-white text-[11px] font-semibold transition-colors cursor-pointer"
+              >
+                <Maximize2 className="w-3 h-3" />
+                {mobileFrameSize === '390' ? 'Ampliar' : '1:1 (390px)'}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportVideo}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-[#16A34A] hover:bg-[#15803D] text-white text-[11px] font-semibold transition-colors cursor-pointer"
+              >
+                <Film className="w-3.5 h-3.5" />
+                {exportState === 'recording'
+                  ? `${exportPct}% · Cancelar`
+                  : exportState === 'done'
+                  ? 'Listo ✓'
+                  : 'Exportar .webm'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsMobileSolo(false)}
+                disabled={exportState === 'recording'}
+                aria-label="Salir de vista 1:1 Mobile"
+                className="p-1.5 rounded-md bg-white/10 hover:bg-white/20 text-white disabled:opacity-40 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Pure 1:1 Mobile 9:16 Stage (no studio chrome) */}
+          <motion.div
+            initial={{ opacity: 0, scale: 0.92, y: 18 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            transition={MODAL_SPRING}
+            className="aspect-[9/16] rounded-2xl overflow-hidden bg-[#F9FAFB] shadow-2xl ring-1 ring-white/20"
+            style={{
+              width:
+                mobileFrameSize === '390'
+                  ? 'min(390px, 92vw, calc((100dvh - 150px) * 9 / 16))'
+                  : 'min(520px, 92vw, calc((100dvh - 150px) * 9 / 16))',
+            }}
+          >
+            <ReelSvgCanvas
+              reel={reel}
+              timeSec={timeSec}
+              durationSec={effectiveDuration}
+              voiceover={voiceover}
+              svgRef={svgRef}
+              className="w-full h-full block"
+            />
+          </motion.div>
+
+          {/* Minimal Floating Scrubber & Transport Controls */}
+          <div
+            className="mt-3 flex items-center gap-2.5 bg-white/10 border border-white/15 rounded-xl px-3 py-2 text-white"
+            style={{
+              width:
+                mobileFrameSize === '390'
+                  ? 'min(390px, 92vw, calc((100dvh - 150px) * 9 / 16))'
+                  : 'min(520px, 92vw, calc((100dvh - 150px) * 9 / 16))',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setIsPlaying((p) => !p)}
+              disabled={exportState === 'recording'}
+              aria-label={isPlaying ? 'Pausar animación' : 'Reanudar animación'}
+              className="p-1.5 rounded-md bg-white text-[#0A1F44] hover:bg-[#F3F4F6] disabled:opacity-50 cursor-pointer shrink-0"
+            >
+              {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={handleRestart}
+              disabled={exportState === 'recording'}
+              aria-label="Reiniciar animación"
+              className="p-1.5 rounded-md bg-white/15 hover:bg-white/25 text-white disabled:opacity-50 cursor-pointer shrink-0"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+            {voiceover && (
+              <button
+                type="button"
+                onClick={() => setIsMuted((m) => !m)}
+                aria-label={isMuted ? 'Activar audio' : 'Silenciar audio'}
+                className="p-1.5 rounded-md bg-white/15 hover:bg-white/25 text-white cursor-pointer shrink-0"
+              >
+                {isMuted ? <VolumeX className="w-3.5 h-3.5 text-[#FCA5A5]" /> : <Volume2 className="w-3.5 h-3.5 text-[#4ADE80]" />}
+              </button>
+            )}
+
+            <input
+              type="range"
+              min={0}
+              max={effectiveDuration}
+              step={0.05}
+              value={Math.min(timeSec, effectiveDuration)}
+              onChange={handleScrub}
+              aria-label="Progreso en vista mobile"
+              className="flex-1 accent-[#4ADE80] cursor-pointer min-w-0"
+            />
+
+            <span className="tabular-nums-data text-[11px] text-[#E2E8F0] shrink-0">
+              {timeSec.toFixed(1)}s / {effectiveDuration.toFixed(1)}s
+            </span>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
