@@ -1,5 +1,9 @@
 import type { ReelMeta } from '../data/reels';
-import { VOICEOVER_END_PADDING_SEC } from './voiceover';
+import {
+  getEffectiveDuration,
+  VOICEOVER_END_PADDING_SEC,
+  type GeneratedVoiceover,
+} from './voiceover';
 
 const EXPORT_WIDTH = 1080;
 const EXPORT_HEIGHT = 1920;
@@ -332,4 +336,213 @@ export async function exportWebmVideo(
   a.click();
   a.remove();
   URL.revokeObjectURL(dlUrl);
+}
+
+export interface Mp4ProgressInfo {
+  pct: number;
+  phase: 'frames' | 'encoding';
+}
+
+function packPngFramesChunk(frames: Uint8Array[]): Uint8Array {
+  let totalSize = 0;
+  for (const f of frames) {
+    totalSize += 4 + f.byteLength;
+  }
+  const out = new Uint8Array(totalSize);
+  const view = new DataView(out.buffer);
+  let offset = 0;
+  for (const f of frames) {
+    view.setUint32(offset, f.byteLength, true);
+    offset += 4;
+    out.set(f, offset);
+    offset += f.byteLength;
+  }
+  return out;
+}
+
+async function readApiError(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = (await res.json()) as { error?: string };
+    return data?.error || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * Deterministic 30fps frame-by-frame lossless PNG capture -> server-side FFmpeg
+ * H.264 High@4.2 yuv420p (CRF 12, BT.709, faststart) + AAC 48kHz 320kbps MP4.
+ * Universally compatible with Instagram Reels, Facebook Reels, and LinkedIn.
+ */
+export async function exportMp4Video(
+  reel: ReelMeta,
+  renderAtTime: (timeSec: number) => void | Promise<void>,
+  getSvgEl: () => SVGSVGElement | null,
+  onProgress: (info: Mp4ProgressInfo) => void,
+  signal?: AbortSignal,
+  voiceover?: GeneratedVoiceover | null
+): Promise<void> {
+  const fps = 30;
+  const exportDurationSec = voiceover
+    ? getEffectiveDuration(reel.durationSec, voiceover)
+    : reel.durationSec;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = EXPORT_WIDTH;
+  canvas.height = EXPORT_HEIGHT;
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) throw new Error('Canvas 2D no disponible');
+
+  const fontCss = await getEmbeddedSvgFontCss();
+  if (signal?.aborted) throw new Error('Exportación cancelada');
+
+  onProgress({ pct: 1, phase: 'frames' });
+
+  const startRes = await fetch('/api/mp4/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fps }),
+    signal,
+  });
+  if (!startRes.ok) {
+    throw new Error(await readApiError(startRes, 'No se pudo iniciar la exportación MP4'));
+  }
+  const { jobId } = (await startRes.json()) as { jobId: string };
+
+  let finished = false;
+  try {
+    if (voiceover?.blob) {
+      const audioContentType =
+        voiceover.mimeType === 'audio/mp3' || voiceover.blob.type.includes('mpeg')
+          ? 'audio/mpeg'
+          : 'audio/wav';
+      const audioRes = await fetch(`/api/mp4/audio/${jobId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': audioContentType },
+        body: voiceover.blob,
+        signal,
+      });
+      if (!audioRes.ok) {
+        throw new Error(await readApiError(audioRes, 'No se pudo adjuntar la locución al MP4'));
+      }
+    }
+
+    const totalFrames = Math.max(1, Math.round(exportDurationSec * fps));
+    const CHUNK_FRAME_COUNT = 16;
+    const CHUNK_MAX_BYTES = 8 * 1024 * 1024;
+    let pendingFrames: Uint8Array[] = [];
+    let pendingBytes = 0;
+    let inFlightUpload: Promise<void> | null = null;
+
+    const flushChunk = async (framesToSend: Uint8Array[]) => {
+      if (framesToSend.length === 0) return;
+      const packed = packPngFramesChunk(framesToSend);
+      const res = await fetch(`/api/mp4/chunk/${jobId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: packed.buffer as ArrayBuffer,
+        signal,
+      });
+      if (!res.ok) {
+        throw new Error(await readApiError(res, 'Error enviando cuadros al codificador MP4'));
+      }
+    };
+
+    for (let i = 0; i < totalFrames; i++) {
+      if (signal?.aborted) {
+        throw new Error('Exportación cancelada');
+      }
+
+      const t = Math.min(exportDurationSec, i / fps);
+      await renderAtTime(t);
+      const svgEl = getSvgEl();
+      if (!svgEl) {
+        throw new Error('No se encontró el lienzo SVG para renderizar el cuadro');
+      }
+
+      const img = await svgToImage(svgEl, fontCss);
+      paintSharpFrame(ctx, img, canvas.width, canvas.height);
+
+      const pngBlob = await new Promise<Blob | null>((res) =>
+        canvas.toBlob(res, 'image/png')
+      );
+      if (!pngBlob) {
+        throw new Error('No se pudo generar el cuadro PNG');
+      }
+
+      const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
+      pendingFrames.push(pngBytes);
+      pendingBytes += pngBytes.byteLength;
+
+      if (pendingFrames.length >= CHUNK_FRAME_COUNT || pendingBytes >= CHUNK_MAX_BYTES) {
+        if (inFlightUpload) {
+          await inFlightUpload;
+        }
+        const batch = pendingFrames;
+        pendingFrames = [];
+        pendingBytes = 0;
+        inFlightUpload = flushChunk(batch);
+      }
+
+      onProgress({
+        pct: Math.max(2, Math.min(82, Math.round(((i + 1) / totalFrames) * 82))),
+        phase: 'frames',
+      });
+    }
+
+    if (inFlightUpload) {
+      await inFlightUpload;
+    }
+    if (pendingFrames.length > 0) {
+      await flushChunk(pendingFrames);
+    }
+
+    if (signal?.aborted) {
+      throw new Error('Exportación cancelada');
+    }
+
+    onProgress({ pct: 86, phase: 'encoding' });
+
+    const suffix = voiceover ? 'con-locucion' : '9x16';
+    const baseName = `${String(reel.id).padStart(2, '0')}-${reel.slug}-${suffix}-1080x1920`;
+
+    // Gentle progress pulse while FFmpeg encodes H.264 High Profile
+    let encPct = 86;
+    const pulseTimer = window.setInterval(() => {
+      encPct = Math.min(98, encPct + 2);
+      onProgress({ pct: encPct, phase: 'encoding' });
+    }, 550);
+
+    let mp4Blob: Blob;
+    try {
+      const finishRes = await fetch(`/api/mp4/finish/${jobId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename: baseName }),
+        signal,
+      });
+      if (!finishRes.ok) {
+        throw new Error(await readApiError(finishRes, 'Error al codificar el video MP4'));
+      }
+      mp4Blob = await finishRes.blob();
+    } finally {
+      window.clearInterval(pulseTimer);
+    }
+
+    finished = true;
+    onProgress({ pct: 100, phase: 'encoding' });
+
+    const dlUrl = URL.createObjectURL(mp4Blob);
+    const a = document.createElement('a');
+    a.href = dlUrl;
+    a.download = `${baseName}.mp4`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(dlUrl), 1500);
+  } finally {
+    if (!finished) {
+      fetch(`/api/mp4/cancel/${jobId}`, { method: 'DELETE' }).catch(() => undefined);
+    }
+  }
 }

@@ -24,8 +24,13 @@ import {
 } from 'lucide-react';
 import type { ReelMeta } from '../data/reels';
 import { ReelSvgCanvas } from './reels/ReelSvgCanvas';
-import { OtoCircleSvg } from './OtoMarks';
-import { downloadPngCover, exportWebmVideo } from '../utils/exportReel';
+import { ConsultoriaLogoSvg, OtoCircleSvg } from './OtoMarks';
+import {
+  downloadPngCover,
+  exportMp4Video,
+  exportWebmVideo,
+  type Mp4ProgressInfo,
+} from '../utils/exportReel';
 import {
   downloadWavAudio,
   getDefaultStyleForVoice,
@@ -110,6 +115,8 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
   const [copied, setCopied] = useState(false);
   const [defaultSavedFlash, setDefaultSavedFlash] = useState(false);
   const [exportState, setExportState] = useState<'idle' | 'recording' | 'done' | 'error'>('idle');
+  const [exportMode, setExportMode] = useState<'mp4' | 'webm'>('mp4');
+  const [exportPhase, setExportPhase] = useState<Mp4ProgressInfo['phase']>('frames');
   const [exportPct, setExportPct] = useState(0);
   const [exportError, setExportError] = useState('');
   const [isMobileSolo, setIsMobileSolo] = useState(false);
@@ -387,7 +394,7 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
     });
   }, []);
 
-  const handleExportVideo = async () => {
+  const handleExportVideo = async (format: 'mp4' | 'webm' = 'mp4') => {
     if (exportState === 'recording') {
       abortRef.current?.abort();
       setExportState('idle');
@@ -398,23 +405,41 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
     abortRef.current = controller;
     setIsPlaying(false);
     audioRef.current?.pause();
+    setExportMode(format);
+    setExportPhase('frames');
     setExportState('recording');
     setExportPct(0);
     setExportError('');
 
     try {
-      await exportWebmVideo(
-        reel,
-        renderAtTime,
-        () => svgRef.current,
-        setExportPct,
-        controller.signal,
-        voiceover?.blob ?? null
-      );
+      if (format === 'mp4') {
+        await exportMp4Video(
+          reel,
+          renderAtTime,
+          () => svgRef.current,
+          ({ pct, phase }) => {
+            setExportPct(pct);
+            setExportPhase(phase);
+          },
+          controller.signal,
+          voiceover ?? null
+        );
+      } else {
+        await exportWebmVideo(
+          reel,
+          renderAtTime,
+          () => svgRef.current,
+          setExportPct,
+          controller.signal,
+          voiceover?.blob ?? null
+        );
+      }
       setExportState('done');
-      setTimeout(() => setExportState('idle'), 2600);
+      setTimeout(() => setExportState('idle'), 2800);
     } catch (err) {
-      if (!controller.signal.aborted) {
+      if (controller.signal.aborted) {
+        setExportState('idle');
+      } else {
         setExportState('error');
         setExportError(err instanceof Error ? err.message : 'No se pudo exportar el video');
       }
@@ -533,7 +558,11 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
             {/* Modal Top Row */}
             <div className="flex items-start justify-between gap-4 pb-3 border-b border-[#E5E7EB]">
               <div className="flex items-center gap-2.5">
-                <OtoCircleSvg size={28} />
+                {'layerId' in reel && (reel as { layerId?: string }).layerId === 'ergonomia' ? (
+                  <ConsultoriaLogoSvg height={28} color="#0A1F44" />
+                ) : (
+                  <OtoCircleSvg size={28} />
+                )}
                 <div>
                   <div className="text-xs text-[#6B7280] tabular-nums-data">
                     Cápsula #{String(reel.id).padStart(2, '0')} de {totalCount} · {reel.themeLabel} · 1080×1920
@@ -841,21 +870,24 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
 
             {/* Export Tools */}
             <div className="pt-3 border-t border-[#E5E7EB]">
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <motion.button
                   type="button"
                   whileTap={{ scale: 0.96 }}
-                  onClick={handleExportVideo}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-[#16A34A] text-white text-xs font-semibold hover:bg-[#15803D] transition-colors cursor-pointer"
+                  onClick={() => handleExportVideo('mp4')}
+                  disabled={exportState === 'recording' && exportMode !== 'mp4'}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-[#16A34A] text-white text-xs font-semibold hover:bg-[#15803D] disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   <Film className="w-4 h-4" />
-                  {exportState === 'recording'
-                    ? `Grabando WebM (${exportPct}%) · Cancelar`
-                    : exportState === 'done'
-                    ? 'Video WebM descargado ✓'
+                  {exportState === 'recording' && exportMode === 'mp4'
+                    ? exportPhase === 'encoding'
+                      ? `Codificando MP4 H.264 (${exportPct}%) · Cancelar`
+                      : `Renderizando cuadros PNG (${exportPct}%) · Cancelar`
+                    : exportState === 'done' && exportMode === 'mp4'
+                    ? 'MP4 descargado ✓'
                     : voiceover
-                    ? 'Exportar Video + Voz (.webm)'
-                    : 'Exportar Video (.webm)'}
+                    ? 'Descargar MP4 + Voz (IG / FB / LI)'
+                    : 'Descargar MP4 Máx. Calidad (IG / FB / LI)'}
                 </motion.button>
 
                 <motion.button
@@ -874,12 +906,28 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
                   whileTap={{ scale: 0.96 }}
                   onClick={handleDownloadPng}
                   disabled={exportState === 'recording'}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-white border border-[#D1D5DB] text-[#0A1F44] text-xs font-semibold hover:bg-[#F9FAFB] disabled:opacity-50 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md bg-white border border-[#D1D5DB] text-[#0A1F44] text-xs font-semibold hover:bg-[#F9FAFB] disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   <Download className="w-4 h-4" />
-                  Descargar Portada (.png)
+                  Portada (.png)
+                </motion.button>
+
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  onClick={() => handleExportVideo('webm')}
+                  disabled={exportState === 'recording' && exportMode !== 'webm'}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-white border border-[#D1D5DB] text-[#4B5563] text-xs font-medium hover:bg-[#F9FAFB] disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  {exportState === 'recording' && exportMode === 'webm'
+                    ? `WebM (${exportPct}%)`
+                    : '.webm'}
                 </motion.button>
               </div>
+
+              <p className="mt-1.5 text-[11px] text-[#6B7280]">
+                MP4 nativo 1080×1920 · 30 fps exactos · H.264 High@4.2 CRF 12 (BT.709) + AAC 48 kHz · listo para subir directo a Instagram, Facebook y LinkedIn.
+              </p>
 
               {exportState === 'recording' && (
                 <div className="mt-2.5 w-full h-2 rounded-full bg-[#E5E7EB] overflow-hidden">
@@ -954,15 +1002,15 @@ export const ReelStudioModal: React.FC<ReelStudioModalProps> = ({
 
               <button
                 type="button"
-                onClick={handleExportVideo}
+                onClick={() => handleExportVideo('mp4')}
                 className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-[#16A34A] hover:bg-[#15803D] text-white text-[11px] font-semibold transition-colors cursor-pointer"
               >
                 <Film className="w-3.5 h-3.5" />
                 {exportState === 'recording'
                   ? `${exportPct}% · Cancelar`
                   : exportState === 'done'
-                  ? 'Listo ✓'
-                  : 'Exportar .webm'}
+                  ? 'MP4 Listo ✓'
+                  : 'Descargar .mp4'}
               </button>
 
               <button

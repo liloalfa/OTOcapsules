@@ -119,6 +119,10 @@ interface ReelFrameChromeProps {
   categoryLabel: string;
   accentHex: string;
   ctaText: string;
+  brandSubtitle?: string;
+  footerSubline?: string;
+  footerUrl?: string;
+  hideOtoCircle?: boolean;
   progress: number; // 0..1
   voiceEnergy?: number; // 0..1 real RMS amplitude
   activeCue?: VoiceCue | null;
@@ -495,6 +499,10 @@ export const ReelFrameChrome: React.FC<ReelFrameChromeProps> = ({
   categoryLabel,
   accentHex,
   ctaText,
+  brandSubtitle = 'Ruido y Ototóxicos · Chile',
+  footerSubline = 'PREXOR v4 (Res. Ex. E5921/25) · D.S. N° 594 · Gratuito y sin registro',
+  footerUrl = 'oto.consultoria-sso.cl',
+  hideOtoCircle = false,
   progress,
   voiceEnergy = 0,
   activeCue = null,
@@ -547,7 +555,7 @@ export const ReelFrameChrome: React.FC<ReelFrameChromeProps> = ({
       >
         Consultoría SSO
       </text>
-      <OtoCircleGroup x={476} y={62} scale={0.62} />
+      {!hideOtoCircle && <OtoCircleGroup x={476} y={62} scale={0.62} />}
       <text
         x="174"
         y="136"
@@ -556,7 +564,7 @@ export const ReelFrameChrome: React.FC<ReelFrameChromeProps> = ({
         fontWeight="500"
         fill="#6B7280"
       >
-        Ruido y Ototóxicos · Chile
+        {brandSubtitle}
       </text>
 
       {/* Series Counter Right */}
@@ -585,7 +593,7 @@ export const ReelFrameChrome: React.FC<ReelFrameChromeProps> = ({
 
       {/* Bottom Navy CTA Footer Band (y: 1668 .. 1920) */}
       <rect x="0" y="1668" width="1080" height="252" fill="#0A1F44" />
-      <rect x="0" y="1668" width="1080" height="5" fill="#16A34A" />
+      <rect x="0" y="1668" width="1080" height="5" fill={hideOtoCircle ? accentHex : '#16A34A'} />
 
       {/* Progress Line at top of footer (subtly reacts to voice energy) */}
       <rect
@@ -596,9 +604,13 @@ export const ReelFrameChrome: React.FC<ReelFrameChromeProps> = ({
         fill={activeCue ? cueColor : accentHex}
       />
 
-      <OtoCircleGroup x={68} y={1726} scale={1.35} />
+      {hideOtoCircle ? (
+        <ConsultoriaEmblemGroup x={68} y={1718} color="#FFFFFF" scale={0.72} />
+      ) : (
+        <OtoCircleGroup x={68} y={1726} scale={1.35} />
+      )}
       <text
-        x="182"
+        x={hideOtoCircle ? 204 : 182}
         y="1760"
         fontFamily="Plus Jakarta Sans, system-ui, sans-serif"
         fontSize="27"
@@ -608,7 +620,7 @@ export const ReelFrameChrome: React.FC<ReelFrameChromeProps> = ({
         {ctaText}
       </text>
       <text
-        x="182"
+        x={hideOtoCircle ? 204 : 182}
         y="1814"
         fontFamily="Plus Jakarta Sans, system-ui, sans-serif"
         fontSize="44"
@@ -616,17 +628,17 @@ export const ReelFrameChrome: React.FC<ReelFrameChromeProps> = ({
         fill="#FFFFFF"
         letterSpacing="-0.02em"
       >
-        oto.consultoria-sso.cl
+        {footerUrl}
       </text>
       <text
-        x="182"
+        x={hideOtoCircle ? 204 : 182}
         y="1862"
         fontFamily="JetBrains Mono, monospace"
         fontSize="18.5"
         fontWeight="500"
-        fill="#86EFAC"
+        fill={hideOtoCircle ? '#5EEAD4' : '#86EFAC'}
       >
-        PREXOR v4 (Res. Ex. E5921/25) · D.S. N° 594 · Gratuito y sin registro
+        {footerSubline}
       </text>
     </g>
   );

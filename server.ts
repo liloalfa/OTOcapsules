@@ -1,6 +1,10 @@
 import 'dotenv/config';
 import express from 'express';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
@@ -412,6 +416,134 @@ function normalizeStoryboardBeats(rawBeats: unknown): StoryboardBeatInput[] {
   ];
 }
 
+interface Mp4Job {
+  id: string;
+  dir: string;
+  fps: number;
+  frameCount: number;
+  totalBytes: number;
+  audioExt: 'wav' | 'mp3' | null;
+  createdAt: number;
+  finished: boolean;
+}
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const MAX_MP4_JOBS = 8;
+const MAX_MP4_FRAMES = 3600; // 120 seconds @ 30fps
+const MAX_MP4_BYTES = 350 * 1024 * 1024;
+const MP4_JOB_TTL_MS = 15 * 60 * 1000;
+const mp4Jobs = new Map<string, Mp4Job>();
+
+function safeJoinInside(baseDir: string, fileName: string): string {
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedTarget = path.resolve(resolvedBase, fileName);
+  if (!resolvedTarget.startsWith(resolvedBase + path.sep)) {
+    throw new Error('Ruta fuera del directorio del trabajo');
+  }
+  return resolvedTarget;
+}
+
+async function cleanupMp4Job(jobId: string): Promise<void> {
+  const job = mp4Jobs.get(jobId);
+  if (!job) return;
+  mp4Jobs.delete(jobId);
+  await fs.rm(job.dir, { recursive: true, force: true }).catch(() => undefined);
+}
+
+async function reapExpiredMp4Jobs(): Promise<void> {
+  const now = Date.now();
+  for (const [id, job] of mp4Jobs.entries()) {
+    if (now - job.createdAt > MP4_JOB_TTL_MS) {
+      await cleanupMp4Job(id);
+    }
+  }
+}
+
+function sanitizeDownloadFilename(raw: unknown): string {
+  const base = typeof raw === 'string' ? raw : 'reel';
+  const clean = base.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+  return `${clean || 'reel'}.mp4`;
+}
+
+function runFfmpegMp4(job: Mp4Job): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const inputPattern = safeJoinInside(job.dir, 'frame_%05d.png');
+    const outputFile = safeJoinInside(job.dir, 'output.mp4');
+
+    const args: string[] = [
+      '-y',
+      '-framerate',
+      String(job.fps),
+      '-i',
+      inputPattern,
+    ];
+
+    if (job.audioExt) {
+      const audioFile = safeJoinInside(job.dir, `voiceover.${job.audioExt}`);
+      args.push('-i', audioFile);
+    } else {
+      // Silent stereo 48kHz AAC stream improves instant ingest on Instagram/Facebook/LinkedIn mobile
+      args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000');
+    }
+
+    args.push(
+      '-c:v',
+      'libx264',
+      '-preset',
+      'medium',
+      '-crf',
+      '12',
+      '-profile:v',
+      'high',
+      '-level',
+      '4.2',
+      '-pix_fmt',
+      'yuv420p',
+      '-colorspace',
+      'bt709',
+      '-color_primaries',
+      'bt709',
+      '-color_trc',
+      'bt709',
+      '-color_range',
+      'tv',
+      '-g',
+      String(job.fps * 2),
+      '-keyint_min',
+      String(job.fps),
+      '-sc_threshold',
+      '0',
+      '-c:a',
+      'aac',
+      '-b:a',
+      job.audioExt ? '320k' : '128k',
+      '-ar',
+      '48000',
+      '-ac',
+      '2',
+      '-shortest',
+      '-movflags',
+      '+faststart',
+      outputFile
+    );
+
+    const child = spawn('ffmpeg', args, { shell: false });
+    let stderrTail = '';
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderrTail = (stderrTail + chunk.toString('utf8')).slice(-2500);
+    });
+    child.on('error', (err) => reject(err));
+    child.on('close', (code) => {
+      if (code === 0) {
+        resolve(outputFile);
+      } else {
+        reject(new Error(`FFmpeg finalizó con código ${code}: ${stderrTail}`));
+      }
+    });
+  });
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '15mb' }));
@@ -603,6 +735,173 @@ async function startServer() {
       );
       return res.status(httpStatus).json({ error });
     }
+  });
+
+  app.post('/api/mp4/start', async (req, res) => {
+    try {
+      await reapExpiredMp4Jobs();
+      if (mp4Jobs.size >= MAX_MP4_JOBS) {
+        return res.status(429).json({
+          error: 'Hay varias exportaciones MP4 activas en este momento. Espera unos segundos e intenta nuevamente.',
+        });
+      }
+      const rawFps = Number(req.body?.fps);
+      const fps = Number.isFinite(rawFps) && rawFps >= 24 && rawFps <= 60 ? Math.round(rawFps) : 30;
+      const id = crypto.randomUUID();
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oto-mp4-'));
+      mp4Jobs.set(id, {
+        id,
+        dir,
+        fps,
+        frameCount: 0,
+        totalBytes: 0,
+        audioExt: null,
+        createdAt: Date.now(),
+        finished: false,
+      });
+      return res.json({ jobId: id, fps });
+    } catch (err) {
+      console.error('[MP4 Start Error]', err);
+      return res.status(500).json({ error: 'No se pudo iniciar la sesión de exportación MP4.' });
+    }
+  });
+
+  app.post(
+    '/api/mp4/audio/:jobId',
+    express.raw({ type: ['audio/wav', 'audio/x-wav', 'audio/wave', 'audio/mpeg', 'audio/mp3', 'application/octet-stream'], limit: '25mb' }),
+    async (req, res) => {
+      try {
+        const { jobId } = req.params;
+        if (!UUID_REGEX.test(jobId)) {
+          return res.status(400).json({ error: 'Identificador de trabajo inválido.' });
+        }
+        const job = mp4Jobs.get(jobId);
+        if (!job || job.finished) {
+          return res.status(404).json({ error: 'Sesión de exportación MP4 no encontrada.' });
+        }
+        const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        if (buf.length === 0) {
+          return res.status(400).json({ error: 'Archivo de audio vacío.' });
+        }
+        if (job.totalBytes + buf.length > MAX_MP4_BYTES) {
+          return res.status(413).json({ error: 'El trabajo excede el tamaño máximo permitido.' });
+        }
+
+        const ct = String(req.headers['content-type'] ?? '').toLowerCase();
+        const audioExt: 'wav' | 'mp3' =
+          ct.includes('mpeg') || ct.includes('mp3') ? 'mp3' : 'wav';
+        const audioPath = safeJoinInside(job.dir, `voiceover.${audioExt}`);
+        await fs.writeFile(audioPath, buf);
+        job.audioExt = audioExt;
+        job.totalBytes += buf.length;
+        return res.json({ ok: true, bytes: buf.length });
+      } catch (err) {
+        console.error('[MP4 Audio Error]', err);
+        return res.status(500).json({ error: 'No se pudo guardar el audio para el MP4.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/mp4/chunk/:jobId',
+    express.raw({ type: 'application/octet-stream', limit: '28mb' }),
+    async (req, res) => {
+      try {
+        const { jobId } = req.params;
+        if (!UUID_REGEX.test(jobId)) {
+          return res.status(400).json({ error: 'Identificador de trabajo inválido.' });
+        }
+        const job = mp4Jobs.get(jobId);
+        if (!job || job.finished) {
+          return res.status(404).json({ error: 'Sesión de exportación MP4 no encontrada.' });
+        }
+
+        const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        if (buf.length < 4) {
+          return res.status(400).json({ error: 'Bloque de cuadros vacío o corrupto.' });
+        }
+        if (job.totalBytes + buf.length > MAX_MP4_BYTES) {
+          await cleanupMp4Job(jobId);
+          return res.status(413).json({ error: 'El video excede el tamaño máximo temporal.' });
+        }
+
+        let offset = 0;
+        while (offset < buf.length) {
+          if (offset + 4 > buf.length) {
+            return res.status(400).json({ error: 'Cabecera de cuadro truncada.' });
+          }
+          const frameLen = buf.readUInt32LE(offset);
+          offset += 4;
+          if (frameLen < 8 || offset + frameLen > buf.length) {
+            return res.status(400).json({ error: 'Longitud de cuadro inválida.' });
+          }
+          if (job.frameCount >= MAX_MP4_FRAMES) {
+            await cleanupMp4Job(jobId);
+            return res.status(400).json({ error: 'El video excede el máximo de 3.600 cuadros.' });
+          }
+
+          const frameSlice = buf.subarray(offset, offset + frameLen);
+          if (!frameSlice.subarray(0, 8).equals(PNG_MAGIC)) {
+            return res.status(400).json({ error: 'Formato de cuadro inválido (se requiere PNG lossless).' });
+          }
+          offset += frameLen;
+
+          const frameIdx = job.frameCount++;
+          const framePath = safeJoinInside(
+            job.dir,
+            `frame_${String(frameIdx).padStart(5, '0')}.png`
+          );
+          await fs.writeFile(framePath, frameSlice);
+        }
+
+        job.totalBytes += buf.length;
+        return res.json({ ok: true, frameCount: job.frameCount });
+      } catch (err) {
+        console.error('[MP4 Chunk Error]', err);
+        return res.status(500).json({ error: 'Error al recibir cuadros PNG del video.' });
+      }
+    }
+  );
+
+  app.post('/api/mp4/finish/:jobId', async (req, res) => {
+    const { jobId } = req.params;
+    if (!UUID_REGEX.test(jobId)) {
+      return res.status(400).json({ error: 'Identificador de trabajo inválido.' });
+    }
+    const job = mp4Jobs.get(jobId);
+    if (!job || job.finished) {
+      return res.status(404).json({ error: 'Sesión de exportación MP4 no encontrada.' });
+    }
+    if (job.frameCount === 0) {
+      await cleanupMp4Job(jobId);
+      return res.status(400).json({ error: 'No se recibieron cuadros para codificar el MP4.' });
+    }
+
+    job.finished = true;
+    try {
+      const outputPath = await runFfmpegMp4(job);
+      const mp4Buffer = await fs.readFile(outputPath);
+      const fileName = sanitizeDownloadFilename(req.body?.filename);
+      res.setHeader('Content-Type', 'video/mp4');
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+      res.setHeader('Content-Length', String(mp4Buffer.length));
+      return res.send(mp4Buffer);
+    } catch (err) {
+      console.error('[MP4 Finish Error]', err);
+      return res.status(500).json({
+        error: err instanceof Error ? err.message : 'Error al codificar el video MP4.',
+      });
+    } finally {
+      await cleanupMp4Job(jobId);
+    }
+  });
+
+  app.delete('/api/mp4/cancel/:jobId', async (req, res) => {
+    const { jobId } = req.params;
+    if (UUID_REGEX.test(jobId)) {
+      await cleanupMp4Job(jobId);
+    }
+    return res.json({ ok: true });
   });
 
   if (process.env.NODE_ENV !== 'production') {

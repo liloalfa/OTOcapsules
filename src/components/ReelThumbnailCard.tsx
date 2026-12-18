@@ -1,8 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { motion } from 'motion/react';
-import { Play, Volume2 } from 'lucide-react';
+import { Film, Loader2, Play, Volume2 } from 'lucide-react';
 import type { ReelMeta } from '../data/reels';
 import { getEffectiveDuration, type GeneratedVoiceover } from '../utils/voiceover';
+import { exportMp4Video } from '../utils/exportReel';
 import { ReelSvgCanvas } from './reels/ReelSvgCanvas';
 
 interface ReelThumbnailCardProps {
@@ -76,16 +78,26 @@ export const ReelThumbnailCard: React.FC<ReelThumbnailCardProps> = ({
   const [isHovered, setIsHovered] = useState(false);
   const [clickFlash, setClickFlash] = useState(false);
   const [timeSec, setTimeSec] = useState(scaledPreviewTime);
+  const [exportTimeSec, setExportTimeSec] = useState<number | null>(null);
+  const [mp4State, setMp4State] = useState<'idle' | 'recording' | 'done' | 'error'>('idle');
+  const [mp4Pct, setMp4Pct] = useState(0);
+  const [mp4Phase, setMp4Phase] = useState<'frames' | 'encoding'>('frames');
+  const [mp4Error, setMp4Error] = useState('');
+
+  const cardSvgRef = useRef<SVGSVGElement | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
   const rafRef = useRef<number | null>(null);
   const lastRef = useRef<number | null>(null);
 
-  const shouldAnimate = globalAutoPlay || isHovered;
+  const shouldAnimate = (globalAutoPlay || isHovered) && mp4State !== 'recording';
 
   useEffect(() => {
     if (!shouldAnimate) {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       lastRef.current = null;
-      setTimeSec(scaledPreviewTime);
+      if (mp4State !== 'recording') {
+        setTimeSec(scaledPreviewTime);
+      }
       return;
     }
 
@@ -105,12 +117,61 @@ export const ReelThumbnailCard: React.FC<ReelThumbnailCardProps> = ({
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
-  }, [shouldAnimate, isHovered, effectiveDuration, scaledPreviewTime]);
+  }, [shouldAnimate, isHovered, effectiveDuration, scaledPreviewTime, mp4State]);
 
   const handleTriggerOpen = () => {
+    if (mp4State === 'recording') return;
     setClickFlash(true);
     setTimeout(() => setClickFlash(false), 480);
     onOpen(reel);
+  };
+
+  const renderExportFrame = useCallback((t: number) => {
+    flushSync(() => {
+      setExportTimeSec(t);
+    });
+  }, []);
+
+  const handleQuickMp4 = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (mp4State === 'recording') {
+      exportAbortRef.current?.abort();
+      setMp4State('idle');
+      setExportTimeSec(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
+    setMp4State('recording');
+    setMp4Pct(0);
+    setMp4Phase('frames');
+    setMp4Error('');
+
+    try {
+      await exportMp4Video(
+        reel,
+        renderExportFrame,
+        () => cardSvgRef.current,
+        ({ pct, phase }) => {
+          setMp4Pct(pct);
+          setMp4Phase(phase);
+        },
+        controller.signal,
+        voiceover ?? null
+      );
+      setMp4State('done');
+      setTimeout(() => setMp4State('idle'), 2600);
+    } catch (err) {
+      if (controller.signal.aborted) {
+        setMp4State('idle');
+      } else {
+        setMp4State('error');
+        setMp4Error(err instanceof Error ? err.message : 'Error MP4');
+      }
+    } finally {
+      setExportTimeSec(null);
+    }
   };
 
   return (
@@ -145,9 +206,10 @@ export const ReelThumbnailCard: React.FC<ReelThumbnailCardProps> = ({
       >
         <ReelSvgCanvas
           reel={reel}
-          timeSec={timeSec}
+          timeSec={exportTimeSec ?? timeSec}
           durationSec={effectiveDuration}
           voiceover={voiceover}
+          svgRef={cardSvgRef}
           className="w-full h-full block"
         />
 
@@ -221,17 +283,49 @@ export const ReelThumbnailCard: React.FC<ReelThumbnailCardProps> = ({
           variants={metaRevealVariants}
           className="mt-3 pt-2.5 border-t border-[#F3F4F6] flex items-center justify-between gap-2 text-xs"
         >
-          <span className="tabular-nums-data font-semibold text-[#16A34A] truncate">
+          <span className="tabular-nums-data font-semibold text-[#16A34A] truncate min-w-0">
             {reel.keyStat}
           </span>
-          <button
-            type="button"
-            onClick={handleTriggerOpen}
-            className="shrink-0 font-semibold text-[#0A1F44] hover:text-[#16A34A] transition-colors cursor-pointer"
-          >
-            Ver / Exportar →
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleQuickMp4}
+              title="Descargar video MP4 en máxima calidad para Instagram, Facebook y LinkedIn"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-bold transition-colors cursor-pointer tabular-nums-data ${
+                mp4State === 'recording'
+                  ? 'bg-[#0A1F44] text-white'
+                  : mp4State === 'done'
+                  ? 'bg-[#16A34A] text-white'
+                  : 'bg-[#ECFDF5] text-[#15803D] border border-[#BBF7D0] hover:bg-[#16A34A] hover:text-white'
+              }`}
+            >
+              {mp4State === 'recording' ? (
+                <>
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  {mp4Phase === 'encoding' ? `H264 ${mp4Pct}%` : `${mp4Pct}%`}
+                </>
+              ) : mp4State === 'done' ? (
+                'MP4 ✓'
+              ) : (
+                <>
+                  <Film className="w-3 h-3" />
+                  MP4
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={handleTriggerOpen}
+              className="font-semibold text-[#0A1F44] hover:text-[#16A34A] transition-colors cursor-pointer"
+            >
+              Abrir →
+            </button>
+          </div>
         </motion.div>
+
+        {mp4Error && (
+          <p className="mt-1.5 text-[11px] font-medium text-[#DC2626]">{mp4Error}</p>
+        )}
       </div>
     </motion.article>
   );

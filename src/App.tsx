@@ -1,12 +1,18 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { MotionConfig, motion } from 'motion/react';
-import { Calculator, ExternalLink, Layers, Loader2, Mic, Play, Square } from 'lucide-react';
+import { Activity, Calculator, ExternalLink, Film, Layers, Loader2, Mic, Play, Sparkles, Square } from 'lucide-react';
 import { REELS, THEME_GROUPS, type LayerId, type ReelMeta, type ThemeId } from './data/reels';
 import { CASE_REELS, CASE_THEME_GROUPS } from './data/casosDosis';
+import { INDIVIDUAL_REELS, INDIVIDUAL_THEME_GROUPS } from './data/individuales';
+import { ERGO_REELS, ERGO_THEME_GROUPS } from './data/ergonomia';
 import { ConsultoriaLogoSvg, OtoCircleSvg } from './components/OtoMarks';
 import { ReelThumbnailCard } from './components/ReelThumbnailCard';
 import { ReelStudioModal } from './components/ReelStudioModal';
+import { ReelSvgCanvas } from './components/reels/ReelSvgCanvas';
+import { exportMp4Video } from './utils/exportReel';
 import {
+  getEffectiveDuration,
   requestVoiceover,
   VOICE_OPTIONS,
   type GeneratedVoiceover,
@@ -20,7 +26,7 @@ import {
 } from './utils/promptDefaults';
 
 export default function App() {
-  const [activeLayer, setActiveLayer] = useState<LayerId>('casos-dosis');
+  const [activeLayer, setActiveLayer] = useState<LayerId>('ergonomia');
   const [activeFilter, setActiveFilter] = useState<'all' | ThemeId>('all');
   const [globalAutoPlay, setGlobalAutoPlay] = useState(false);
   const [selectedReel, setSelectedReel] = useState<ReelMeta | null>(null);
@@ -32,9 +38,35 @@ export default function App() {
   const [batchError, setBatchError] = useState('');
   const batchAbortRef = useRef(false);
 
-  const activeThemeGroups = activeLayer === 'fundamentos' ? THEME_GROUPS : CASE_THEME_GROUPS;
-  const activeReels: ReelMeta[] = activeLayer === 'fundamentos' ? REELS : CASE_REELS;
-  const totalCatalogCount = REELS.length + CASE_REELS.length;
+  const [batchMp4Progress, setBatchMp4Progress] = useState<{
+    current: number;
+    total: number;
+    pct: number;
+  } | null>(null);
+  const [batchMp4Stage, setBatchMp4Stage] = useState<{ reel: ReelMeta; timeSec: number } | null>(
+    null
+  );
+  const batchMp4SvgRef = useRef<SVGSVGElement | null>(null);
+  const batchMp4AbortRef = useRef<AbortController | null>(null);
+
+  const activeThemeGroups =
+    activeLayer === 'fundamentos'
+      ? THEME_GROUPS
+      : activeLayer === 'casos-dosis'
+      ? CASE_THEME_GROUPS
+      : activeLayer === 'individuales'
+      ? INDIVIDUAL_THEME_GROUPS
+      : ERGO_THEME_GROUPS;
+  const activeReels: ReelMeta[] =
+    activeLayer === 'fundamentos'
+      ? REELS
+      : activeLayer === 'casos-dosis'
+      ? CASE_REELS
+      : activeLayer === 'individuales'
+      ? INDIVIDUAL_REELS
+      : ERGO_REELS;
+  const totalCatalogCount =
+    REELS.length + CASE_REELS.length + INDIVIDUAL_REELS.length + ERGO_REELS.length;
 
   const visibleThemes = useMemo(() => {
     if (activeFilter === 'all') return activeThemeGroups;
@@ -137,6 +169,57 @@ export default function App() {
     setBatchProgress(null);
   };
 
+  const handleBatchExportMp4 = async () => {
+    if (batchMp4Progress) {
+      batchMp4AbortRef.current?.abort();
+      setBatchMp4Progress(null);
+      setBatchMp4Stage(null);
+      return;
+    }
+
+    const targets = activeReels;
+    if (targets.length === 0) return;
+
+    const controller = new AbortController();
+    batchMp4AbortRef.current = controller;
+    setBatchError('');
+    setBatchMp4Progress({ current: 1, total: targets.length, pct: 0 });
+
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        if (controller.signal.aborted) break;
+        const reel = targets[i];
+        setBatchMp4Progress({ current: i + 1, total: targets.length, pct: 0 });
+
+        await exportMp4Video(
+          reel,
+          (t) => {
+            flushSync(() => {
+              setBatchMp4Stage({ reel, timeSec: t });
+            });
+          },
+          () => batchMp4SvgRef.current,
+          ({ pct }) => {
+            setBatchMp4Progress({ current: i + 1, total: targets.length, pct });
+          },
+          controller.signal,
+          voiceovers[reel.id] ?? null
+        );
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setBatchError(
+          err instanceof Error
+            ? `Error al exportar MP4: ${err.message}`
+            : 'Error al exportar MP4 de esta capa.'
+        );
+      }
+    } finally {
+      setBatchMp4Progress(null);
+      setBatchMp4Stage(null);
+    }
+  };
+
   const handlePrevReel = () => {
     if (!selectedReel) return;
     const idx = activeReels.findIndex((r) => r.id === selectedReel.id);
@@ -171,7 +254,7 @@ export default function App() {
             <span className="text-base sm:text-lg font-bold tracking-tight">
               Consultoría SSO
             </span>
-            <OtoCircleSvg size={24} className="shrink-0" />
+            {activeLayer !== 'ergonomia' && <OtoCircleSvg size={24} className="shrink-0" />}
           </a>
 
           {/* Zone 2: Thematic Section Links */}
@@ -191,12 +274,12 @@ export default function App() {
           {/* Zone 3: Primary External Action */}
           <div className="flex items-center shrink-0">
             <a
-              href="https://oto.consultoria-sso.cl"
+              href={activeLayer === 'ergonomia' ? 'https://consultoria-sso.cl' : 'https://oto.consultoria-sso.cl'}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0A1F44] text-white text-xs font-semibold hover:bg-[#122E63] transition-colors whitespace-nowrap shrink-0"
             >
-              Ir a Ototox
+              {activeLayer === 'ergonomia' ? 'Ir a Consultoría SSO' : 'Ir a Ototox'}
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
           </div>
@@ -239,6 +322,34 @@ export default function App() {
             <Calculator className="w-3.5 h-3.5" />
             Capa 2 · Casos Calculadora de Dosis ({CASE_REELS.length})
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeLayer === 'individuales'}
+            onClick={() => handleSelectLayer('individuales')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+              activeLayer === 'individuales'
+                ? 'bg-[#0A1F44] text-white ring-2 ring-[#16A34A]/40'
+                : 'text-[#4B5563] hover:text-[#0A1F44] hover:bg-[#F3F4F6]'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            Capa 3 · Piezas Individuales ({INDIVIDUAL_REELS.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeLayer === 'ergonomia'}
+            onClick={() => handleSelectLayer('ergonomia')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+              activeLayer === 'ergonomia'
+                ? 'bg-[#0D9488] text-white ring-2 ring-[#0D9488]/30'
+                : 'text-[#4B5563] hover:text-[#0A1F44] hover:bg-[#F3F4F6]'
+            }`}
+          >
+            <Activity className="w-3.5 h-3.5" />
+            Capa 4 · Ergonomía TMERT · MMC ({ERGO_REELS.length})
+          </button>
         </div>
 
         {/* Hero Intro & Controls */}
@@ -246,17 +357,28 @@ export default function App() {
           <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6">
             <div className="max-w-3xl">
               <p className="text-xs text-[#6B7280] tabular-nums-data">
-                PREXOR v4 (Res. Ex. E5921/25) · D.S. N° 594 · Formato vertical 9:16 (1080×1920) · {activeVoiceCount}/{activeReels.length} locuciones listas en esta capa
+                {activeLayer === 'ergonomia'
+                  ? 'Protocolo TMERT V3 (Res. Ex. N° 1697) · Guía Técnica MMC · D.S. N° 594'
+                  : 'PREXOR v4 (Res. Ex. E5921/25) · D.S. N° 594'}{' '}
+                · Formato vertical 9:16 (1080×1920) · {activeVoiceCount}/{activeReels.length} locuciones listas en esta capa
               </p>
               <h1 className="mt-2 text-2xl sm:text-4xl font-extrabold text-[#0A1F44] tracking-tight text-balance">
                 {activeLayer === 'fundamentos'
                   ? 'Biblioteca de Animaciones Cortas · Ruido y Ototóxicos'
-                  : 'Capa 2 · Simulaciones Reales en Calculadora de Dosis'}
+                  : activeLayer === 'casos-dosis'
+                  ? 'Capa 2 · Simulaciones Reales en Calculadora de Dosis'
+                  : activeLayer === 'individuales'
+                  ? 'Capa 3 · Piezas Individuales y Coyuntura Técnica'
+                  : 'Capa 4 · Ergonomía Aplicada (TMERT V3 y MMC)'}
               </h1>
               <p className="mt-2.5 text-sm sm:text-base text-[#4B5563] leading-relaxed">
                 {activeLayer === 'fundamentos'
-                  ? '12 cápsulas verticales listas para LinkedIn, Instagram Reels, TikTok y Facebook. Genera locuciones en español con IA, previsualiza sincronizado con el audio y exporta cada video con voz en .webm o portada en .png.'
-                  : '20 historias reales por rubro —incluyendo el taller de señaléticas de Don Juanito, minería en altura, turnos de 12 horas, solventes ototóxicos y comparativas q = 3 vs q = 5— mostrando el ingreso de mediciones y resultados en la Calculadora de Dosis.'}
+                  ? '12 cápsulas verticales listas para LinkedIn, Instagram Reels, TikTok y Facebook. Genera locuciones en español con IA, previsualiza sincronizado con el audio y exporta cada video en MP4.'
+                  : activeLayer === 'casos-dosis'
+                  ? '20 historias reales por rubro —incluyendo el taller de señaléticas de Don Juanito, minería en altura, turnos de 12 horas, solventes ototóxicos y comparativas q = 3 vs q = 5— mostrando el ingreso de mediciones y resultados en la Calculadora de Dosis.'
+                  : activeLayer === 'individuales'
+                  ? 'Espacio para apilar animaciones independientes, síntesis de publicaciones técnicas en LinkedIn y contingencia normativa —comenzando por el análisis de la Res. Ex. SUSESO 2026 sobre proyectos especiales de ototóxicos.'
+                  : 'Serie dedicada a Ergonomía Ocupacional en Chile —Protocolo TMERT V3 (Res. Ex. N° 1697) y Manejo Manual de Cargas (MMC)— con descarga directa en MP4 1080×1920 para Instagram, Facebook y LinkedIn.'}
               </p>
             </div>
 
@@ -303,10 +425,34 @@ export default function App() {
 
               <button
                 type="button"
+                onClick={handleBatchExportMp4}
+                disabled={Boolean(batchProgress)}
+                title="Descarga en MP4 (1080×1920 H.264 High@4.2) todas las cápsulas de esta capa listas para IG, FB y LinkedIn"
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                  batchMp4Progress
+                    ? 'bg-[#DC2626] text-white hover:bg-[#B91C1C]'
+                    : 'bg-[#16A34A] text-white hover:bg-[#15803D]'
+                }`}
+              >
+                {batchMp4Progress ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    MP4 {batchMp4Progress.current}/{batchMp4Progress.total} ({batchMp4Progress.pct}%) · Detener
+                  </>
+                ) : (
+                  <>
+                    <Film className="w-3.5 h-3.5" />
+                    Descargar todos MP4 ({activeReels.length})
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setGlobalAutoPlay((v) => !v)}
                 className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   globalAutoPlay
-                    ? 'bg-[#16A34A] border-[#16A34A] text-white hover:bg-[#15803D]'
+                    ? 'bg-[#0A1F44] border-[#0A1F44] text-white hover:bg-[#122E63]'
                     : 'bg-white border-[#D1D5DB] text-[#0A1F44] hover:bg-[#F3F4F6]'
                 }`}
               >
@@ -416,25 +562,50 @@ export default function App() {
         </div>
       </main>
 
-      {/* Quiet Footer matching oto.consultoria-sso.cl */}
+      {/* Quiet Footer */}
       <footer className="mt-16 bg-white border-t border-[#E5E7EB]">
         <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-[#6B7280]">
           <div className="flex items-center gap-2.5">
-            <OtoCircleSvg size={20} className="shrink-0" />
+            {activeLayer === 'ergonomia' ? (
+              <ConsultoriaLogoSvg height={24} color="#0A1F44" className="shrink-0" />
+            ) : (
+              <OtoCircleSvg size={20} className="shrink-0" />
+            )}
             <span>
-              Consultoría SSO · Sitio de difusión gratuita sobre exposición ocupacional a ruido y ototóxicos · PREXOR v4 y D.S. N° 594
+              {activeLayer === 'ergonomia'
+                ? 'Consultoría SSO · Consultoría en Ergonomía · Protocolo TMERT V3 (Res. Ex. N° 1.697) · Circular N° 3849 SUSESO'
+                : 'Consultoría SSO · Sitio de difusión gratuita sobre exposición ocupacional a ruido y ototóxicos · PREXOR v4 y D.S. N° 594'}
             </span>
           </div>
           <a
-            href="https://oto.consultoria-sso.cl"
+            href={activeLayer === 'ergonomia' ? 'https://consultoria-sso.cl' : 'https://oto.consultoria-sso.cl'}
             target="_blank"
             rel="noopener noreferrer"
-            className="font-semibold text-[#0A1F44] hover:text-[#16A34A] whitespace-nowrap"
+            className="font-semibold text-[#0A1F44] hover:text-[#0D9488] whitespace-nowrap"
           >
-            oto.consultoria-sso.cl
+            {activeLayer === 'ergonomia' ? 'consultoria-sso.cl' : 'oto.consultoria-sso.cl'}
           </a>
         </div>
       </footer>
+
+      {/* Offscreen 1080x1920 SVG Stage for Batch Layer MP4 Export */}
+      {batchMp4Stage && (
+        <div
+          aria-hidden="true"
+          className="fixed -left-[9999px] top-0 w-[1080px] h-[1920px] pointer-events-none opacity-0"
+        >
+          <ReelSvgCanvas
+            reel={batchMp4Stage.reel}
+            timeSec={batchMp4Stage.timeSec}
+            durationSec={getEffectiveDuration(
+              batchMp4Stage.reel.durationSec,
+              voiceovers[batchMp4Stage.reel.id]
+            )}
+            voiceover={voiceovers[batchMp4Stage.reel.id]}
+            svgRef={batchMp4SvgRef}
+          />
+        </div>
+      )}
 
       {/* 9:16 Interactive Studio Modal */}
       {selectedReel && (

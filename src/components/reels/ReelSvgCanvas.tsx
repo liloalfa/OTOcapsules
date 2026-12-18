@@ -1,6 +1,8 @@
 import React from 'react';
 import type { ReelMeta } from '../../data/reels';
 import type { CaseReelMeta } from '../../data/casosDosis';
+import type { IndividualReelMeta } from '../../data/individuales';
+import type { ErgoReelMeta } from '../../data/ergonomia';
 import {
   getActiveVoiceCue,
   getVoiceEnergyAt,
@@ -26,6 +28,8 @@ import {
   Scene12RubrosChilenos,
 } from './scenesHerramientas';
 import { SceneCasoDosis } from './scenesCasosDosis';
+import { SceneIndividual } from './scenesIndividuales';
+import { SceneErgonomia } from './scenesErgonomia';
 
 interface ReelSvgCanvasProps {
   reel: ReelMeta;
@@ -64,9 +68,17 @@ export const ReelSvgCanvas: React.FC<ReelSvgCanvasProps> = ({
     ? 1 + Math.sin(Math.min(1, cueProgress) * Math.PI) * (activeCue.emphasis === 'alert' ? 0.016 : 0.01)
     : 1;
 
+  const isErgo = 'layerId' in reel && (reel as { layerId?: string }).layerId === 'ergonomia';
+
   const renderScene = () => {
     if ('caseSpec' in reel && (reel as CaseReelMeta).caseSpec) {
       return <SceneCasoDosis t={sceneT} reel={reel as CaseReelMeta} />;
+    }
+    if (isErgo) {
+      return <SceneErgonomia t={sceneT} reel={reel as ErgoReelMeta} />;
+    }
+    if ('motif' in reel && (reel as IndividualReelMeta).motif) {
+      return <SceneIndividual t={sceneT} reel={reel as IndividualReelMeta} />;
     }
     switch (reel.id) {
       case 1:
@@ -114,6 +126,14 @@ export const ReelSvgCanvas: React.FC<ReelSvgCanvasProps> = ({
         categoryLabel={reel.themeLabel}
         accentHex={reel.accentHex}
         ctaText={reel.ctaText}
+        brandSubtitle={isErgo ? 'Ergonomía TMERT · MMC · Chile' : undefined}
+        footerUrl={isErgo ? 'consultoria-sso.cl' : undefined}
+        hideOtoCircle={isErgo}
+        footerSubline={
+          isErgo
+            ? 'Protocolo TMERT V3 (Res. Ex. N° 1.697) · Circular N° 3849 SUSESO'
+            : undefined
+        }
         progress={progress}
         voiceEnergy={voiceEnergy}
         activeCue={activeCue}

@@ -1,5 +1,5 @@
-export type ThemeId = 'mitos' | 'biologia' | 'normativa' | 'herramientas';
-export type LayerId = 'fundamentos' | 'casos-dosis';
+export type ThemeId = 'mitos' | 'biologia' | 'normativa' | 'herramientas' | 'tmert' | 'mmc';
+export type LayerId = 'fundamentos' | 'casos-dosis' | 'individuales' | 'ergonomia';
 
 export interface ThemeGroup {
   id: ThemeId;
